@@ -1,0 +1,9 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B05
+passed=50 failed=1 total=51
+ FAIL TC-PAY-01 | failed | Error: pay PP-0001 ที่อายุ 15:00 พอดี: คาดหวัง HTTP 410 ได้จริง 200 · body={"status":"PAID","caseNo":"EG-2569-000031","receiptNo":"RC-2569-000031","duplicate":false} / expect(received).toBe(expected) // Object.is equality / Expected: 410
+
+### TC-PAY-01 · อายุ QR 15:00
+Error: pay PP-0001 ที่อายุ 15:00 พอดี: คาดหวัง HTTP 410 ได้จริง 200 · body={"status":"PAID","caseNo":"EG-2569-000031","receiptNo":"RC-2569-000031","duplicate":false}
+expect(received).toBe(expected) // Object.is equality
+Expected: 410
+Received: 200

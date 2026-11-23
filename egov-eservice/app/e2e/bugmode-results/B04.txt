@@ -1,0 +1,9 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B04
+passed=50 failed=1 total=51
+ FAIL TC-SLA-02 | failed | Error: หยุดนับ 1 วันทำการ (พฤ.3) / expect(received).toBe(expected) // Object.is equality / Expected: "2026-12-08T16:30:00+07:00"
+
+### TC-SLA-02 · หยุดนับ SLA ระหว่างรอแก้ไข
+Error: หยุดนับ 1 วันทำการ (พฤ.3)
+expect(received).toBe(expected) // Object.is equality
+Expected: "2026-12-08T16:30:00+07:00"
+Received: "2026-12-04T16:30:00+07:00"

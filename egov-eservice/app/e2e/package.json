@@ -1,0 +1,17 @@
+{
+  "name": "egov-eservice-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Playwright suite: 51 TC from egov-brief/TEST-PLAN.md",
+  "scripts": {
+    "test": "playwright test",
+    "list": "playwright test --list"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@playwright/test": "^1.50.0",
+    "@types/node": "^20.11.0",
+    "exceljs": "^4.4.0",
+    "typescript": "^5.4.0"
+  }
+}

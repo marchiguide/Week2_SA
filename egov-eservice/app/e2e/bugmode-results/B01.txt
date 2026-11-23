@@ -1,0 +1,16 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B01
+passed=50 failed=1 total=51
+ FAIL TC-FEE-01 | failed | Error: พื้นที่ 101 คาดหวัง ฿1,010 / expect(locator).toHaveText(expected) failed / Locator:  getByTestId('fee-total')
+
+### TC-FEE-01 · ค่าธรรมเนียม SV-01 / SV-02 /
+Error: พื้นที่ 101 คาดหวัง ฿1,010
+expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('fee-total')
+Expected: "฿1,010"
+Received: "฿1,000"
+Timeout:  7000ms
+Call log:
+  - พื้นที่ 101 คาดหวัง ฿1,010 getByTestId('fee-total') with timeout 7000ms
+  - waiting for getByTestId('fee-total')
+    18 × locator resolved to <span class="cz-fee" aria-live="polite" data-testid="fee-total">฿1,000</span>
+       - unexpected value "฿1,000"

@@ -1,0 +1,9 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B06
+passed=50 failed=1 total=51
+ FAIL TC-RBAC-01 | failed | Error: HTTP ของหน้าคำขอคนอื่น / expect(received).toBe(expected) // Object.is equality / Expected: 404
+
+### TC-RBAC-01 · ประชาชนเปิดคำขอคนอื่นไม่ได้
+Error: HTTP ของหน้าคำขอคนอื่น
+expect(received).toBe(expected) // Object.is equality
+Expected: 404
+Received: 200

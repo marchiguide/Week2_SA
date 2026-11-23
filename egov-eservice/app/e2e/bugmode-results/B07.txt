@@ -1,0 +1,9 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B07
+passed=50 failed=1 total=51
+ FAIL TC-RBAC-02 | failed | Error: off.reg2 approve EG-2569-000014: คาดหวัง HTTP 403 ได้จริง 200 · body={"caseNo":"EG-2569-000014","status":"APPROVED","approvedAt":"2026-12-01T09:00:00+07:00","workload":9} / expect(received).toBe(expected) // Object.is equality / Expected: 403
+
+### TC-RBAC-02 · เจ้าหน้าที่อนุมัติ SV-02 ไม
+Error: off.reg2 approve EG-2569-000014: คาดหวัง HTTP 403 ได้จริง 200 · body={"caseNo":"EG-2569-000014","status":"APPROVED","approvedAt":"2026-12-01T09:00:00+07:00","workload":9}
+expect(received).toBe(expected) // Object.is equality
+Expected: 403
+Received: 200

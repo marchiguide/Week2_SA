@@ -1,0 +1,2 @@
+const r = require(require('path').resolve(process.argv[2]));
+(function w(s){for(const sp of s.specs||[])for(const t of sp.tests){const x=t.results.at(-1);if(x.status!=='passed'){console.log('###',sp.title.slice(0,40));console.log(x.error.message.replace(/\u001b\[[0-9;]*m/g,'').split('\n').filter(l=>l.trim()&&!/^\s+at /.test(l)).slice(0,+process.argv[3]||12).join('\n'))}}for(const c of s.suites||[])w(c)})({suites:r.suites});

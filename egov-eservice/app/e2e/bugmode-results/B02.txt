@@ -1,0 +1,16 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B02
+passed=50 failed=1 total=51
+ FAIL TC-UPLOAD-01 | failed | Error: size-5242880.pdf ต้องรับ / expect(locator).toHaveCount(expected) failed / Locator:  getByTestId('file-item')
+
+### TC-UPLOAD-01 · ขนาดและจำนวนไฟล์
+Error: size-5242880.pdf ต้องรับ
+expect(locator).toHaveCount(expected) failed
+Locator:  getByTestId('file-item')
+Expected: 1
+Received: 0
+Timeout:  7000ms
+Call log:
+  - size-5242880.pdf ต้องรับ getByTestId('file-item') with timeout 7000ms
+  - waiting for getByTestId('file-item')
+    18 × locator resolved to 0 elements
+       - unexpected value "0"

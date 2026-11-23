@@ -1,0 +1,16 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B12
+passed=50 failed=1 total=51
+ FAIL TC-WORKFLOW-04 | failed | Error: ครบ 2 ครั้ง → ไม่ render / expect(locator).toHaveCount(expected) failed / Locator:  getByTestId('return-btn')
+
+### TC-WORKFLOW-04 · ตีกลับสูงสุด 2 ครั้ง แล
+Error: ครบ 2 ครั้ง → ไม่ render
+expect(locator).toHaveCount(expected) failed
+Locator:  getByTestId('return-btn')
+Expected: 0
+Received: 1
+Timeout:  7000ms
+Call log:
+  - ครบ 2 ครั้ง → ไม่ render getByTestId('return-btn') with timeout 7000ms
+  - waiting for getByTestId('return-btn')
+    18 × locator resolved to 1 element
+       - unexpected value "1"

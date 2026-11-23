@@ -1,0 +1,14 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B08
+passed=50 failed=1 total=51
+ FAIL TC-QUEUE-02 | failed | Error: claim พร้อมกัน 2 หน้า: ต้อง 200 หนึ่งครั้ง + 409 หนึ่งครั้ง (ได้จริง 200,200) / expect(received).toEqual(expected) // deep equality / - Expected  - 1
+
+### TC-QUEUE-02 · รับเรื่องซ้อน (พร้อมกันและ
+Error: claim พร้อมกัน 2 หน้า: ต้อง 200 หนึ่งครั้ง + 409 หนึ่งครั้ง (ได้จริง 200,200)
+expect(received).toEqual(expected) // deep equality
+- Expected  - 1
++ Received  + 1
+  Array [
+    200,
+-   409,
++   200,
+  ]

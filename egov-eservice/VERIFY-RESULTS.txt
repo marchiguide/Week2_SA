@@ -1,0 +1,59 @@
+== clean []
+  51 passed (1.7m)
+== B01 [B01]
+  1 failed
+  50 passed (1.9m)
+tests/fee.spec.ts:3:1 › TC-FEE-01 · ค่าธรรมเนียม SV-01 / SV-02 / SV-03 (8.5s)
+== B02 [B02]
+  1 failed
+  50 passed (1.8m)
+tests/upload.spec.ts:30:1 › TC-UPLOAD-01 · ขนาดและจำนวนไฟล์ (8.8s)
+== B03 [B03]
+  5 failed
+  46 passed (3.7m)
+tests/noti.spec.ts:54:1 › TC-NOTI-02 · ไม่แจ้งซ้ำ ข้ามระดับ และขั้นรออนุม
+tests/rbac.spec.ts:264:1 › TC-RBAC-04 · ผู้ดูแลระบบ: บริการ วันหยุด ผู้ใช้ �
+tests/sla.spec.ts:6:1 › TC-SLA-01 · กำหนดเสร็จตามตารางวันที่ (1.7m)
+tests/sla.spec.ts:45:1 › TC-SLA-02 · หยุดนับ SLA ระหว่างรอแก้ไข (667ms)
+tests/sla.spec.ts:127:1 › TC-SLA-03 · ระดับเตือน ปกติ / ใกล้ครบกำหนด / เกิน�
+== B04 [B04]
+  1 failed
+  50 passed (1.6m)
+tests/sla.spec.ts:45:1 › TC-SLA-02 · หยุดนับ SLA ระหว่างรอแก้ไข (439ms)
+== B05 [B05]
+  1 failed
+  50 passed (1.6m)
+tests/pay.spec.ts:4:1 › TC-PAY-01 · อายุ QR 15:00 (366ms)
+== B06 [B06]
+  1 failed
+  50 passed (1.7m)
+tests/rbac.spec.ts:38:1 › TC-RBAC-01 · ประชาชนเปิดคำขอคนอื่นไม่ได้ (IDOR) (322ms)
+== B07 [B07]
+  1 failed
+  50 passed (1.7m)
+tests/rbac.spec.ts:83:1 › TC-RBAC-02 · เจ้าหน้าที่อนุมัติ SV-02 ไม่ได้ (ตรวจท�
+== B08 [B08]
+  1 failed
+  50 passed (1.7m)
+tests/queue.spec.ts:53:1 › TC-QUEUE-02 · รับเรื่องซ้อน (พร้อมกันและต่อกัน) (6
+== B09 [B09]
+  1 failed
+  50 passed (1.7m)
+tests/pdpa.spec.ts:51:1 › TC-PDPA-02 · API (JSON) ไม่ส่งเลขบัตรเต็ม (110ms)
+== B10 [B10]
+  3 failed
+  48 passed (2.8m)
+tests/dash.spec.ts:27:1 › TC-DASH-01 · Dashboard ตัวเลขเริ่มต้น (7.4s)
+tests/dash.spec.ts:60:1 › TC-DASH-02 · Dashboard ย้อนหลัง พ.ย. ต.ค. รายปี (57.5s)
+tests/dash.spec.ts:89:1 › TC-DASH-03 · ส่งออก Excel/PDF เท่าหน้าจอ และไม่มีข้อม�
+== B11 [B11]
+  2 failed
+  49 passed (1.7m)
+tests/audit.spec.ts:6:1 › TC-AUDIT-01 · เหตุการณ์และฟิลด์ใน Audit (7.8s)
+tests/pdpa.spec.ts:84:1 › TC-PDPA-03 · แสดงเลขเต็มต้องมีเหตุผลและบันทึก A
+== B12 [B12]
+  1 failed
+  50 passed (1.7m)
+tests/workflow.spec.ts:162:1 › TC-WORKFLOW-04 · ตีกลับสูงสุด 2 ครั้ง และผลหลังคร�
+
+[exited with code 0]

@@ -1,0 +1,56 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B03,B07
+passed=45 failed=6 total=51
+ FAIL TC-NOTI-02 | failed | Error: off.reg2: GET /api/notifications (caseNo|level) / expect(received).toEqual(expected) // deep equality / - Expected  - 1
+ FAIL TC-RBAC-02 | failed | Error: off.reg2 approve EG-2569-000014: คาดหวัง HTTP 403 ได้จริง 200 · body={"caseNo":"EG-2569-000014","status":"APPROVED","approvedAt":"2026-12-01T09:00:00+07:00","workload":9} / expect(received).toBe(expected) // Object.is equality / Expected: 403
+ FAIL TC-RBAC-04 | failed | Error: EG-2569-000033 dueAt / expect(received).toBe(expected) // Object.is equality / Expected: "2026-12-08T16:30:00+07:00"
+ FAIL TC-SLA-01 | failed | Error: แถว c dueAt / expect(received).toBe(expected) // Object.is equality / Expected: "2026-12-08T16:30:00+07:00"
+ FAIL TC-SLA-02 | failed | Error: หยุดนับ 1 วันทำการ (พฤ.3) / expect(received).toBe(expected) // Object.is equality / Expected: "2026-12-08T16:30:00+07:00"
+ FAIL TC-SLA-03 | failed | Error: EG-2569-000016 @ 2026-12-04T09:00:00+07:00 / expect(locator).toHaveText(expected) failed / Locator:  getByTestId('sla-level')
+
+### TC-NOTI-02 · ไม่แจ้งซ้ำ ข้ามระดับ และขั้
+Error: off.reg2: GET /api/notifications (caseNo|level)
+expect(received).toEqual(expected) // deep equality
+- Expected  - 1
++ Received  + 0
+@@ -1,9 +1,8 @@
+  Array [
+    "EG-2569-000013|overdue",
+    "EG-2569-000015|overdue",
+-   "EG-2569-000016|near",
+    "EG-2569-000024|overdue",
+    "EG-2569-000025|overdue",
+    "EG-2569-000026|overdue",
+    "EG-2569-000027|overdue",
+    "EG-2569-000028|overdue",
+### TC-RBAC-02 · เจ้าหน้าที่อนุมัติ SV-02 ไม
+Error: off.reg2 approve EG-2569-000014: คาดหวัง HTTP 403 ได้จริง 200 · body={"caseNo":"EG-2569-000014","status":"APPROVED","approvedAt":"2026-12-01T09:00:00+07:00","workload":9}
+expect(received).toBe(expected) // Object.is equality
+Expected: 403
+Received: 200
+### TC-RBAC-04 · ผู้ดูแลระบบ: บริการ วันหยุด
+Error: EG-2569-000033 dueAt
+expect(received).toBe(expected) // Object.is equality
+Expected: "2026-12-08T16:30:00+07:00"
+Received: "2026-12-04T16:30:00+07:00"
+### TC-SLA-01 · กำหนดเสร็จตามตารางวันที่
+Error: แถว c dueAt
+expect(received).toBe(expected) // Object.is equality
+Expected: "2026-12-08T16:30:00+07:00"
+Received: "2026-12-07T16:30:00+07:00"
+### TC-SLA-02 · หยุดนับ SLA ระหว่างรอแก้ไข
+Error: หยุดนับ 1 วันทำการ (พฤ.3)
+expect(received).toBe(expected) // Object.is equality
+Expected: "2026-12-08T16:30:00+07:00"
+Received: "2026-12-07T16:30:00+07:00"
+### TC-SLA-03 · ระดับเตือน ปกติ / ใกล้ครบกำห
+Error: EG-2569-000016 @ 2026-12-04T09:00:00+07:00
+expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('sla-level')
+Expected: "ใกล้ครบกำหนด"
+Received: "ปกติ"
+Timeout:  7000ms
+Call log:
+  - EG-2569-000016 @ 2026-12-04T09:00:00+07:00 getByTestId('sla-level') with timeout 7000ms
+  - waiting for getByTestId('sla-level')
+    18 × locator resolved to <span data-level="normal" data-testid="sla-level" class="level level-normal">ปกติ</span>
+       - unexpected value "ปกติ"

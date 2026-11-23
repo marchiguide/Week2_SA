@@ -1,0 +1,27 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B11
+passed=49 failed=2 total=51
+ FAIL TC-AUDIT-01 | failed | Error: expect(locator).toHaveText(expected) failed / Locator:  getByTestId('audit-count') / Expected: "16"
+ FAIL TC-PDPA-03 | failed | Error: expect(locator).toHaveText(expected) failed / Locator:  getByTestId('audit-count') / Expected: "1"
+
+### TC-AUDIT-01 · เหตุการณ์และฟิลด์ใน Audit
+Error: expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('audit-count')
+Expected: "16"
+Received: "15"
+Timeout:  7000ms
+Call log:
+  - Expect "toHaveText" getByTestId('audit-count') with timeout 7000ms
+  - waiting for getByTestId('audit-count')
+    18 × locator resolved to <span class="st-kpi" data-testid="audit-count">15</span>
+       - unexpected value "15"
+### TC-PDPA-03 · แสดงเลขเต็มต้องมีเหตุผลและบ
+Error: expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('audit-count')
+Expected: "1"
+Received: "0"
+Timeout:  7000ms
+Call log:
+  - Expect "toHaveText" getByTestId('audit-count') with timeout 7000ms
+  - waiting for getByTestId('audit-count')
+    18 × locator resolved to <span class="st-kpi" data-testid="audit-count">0</span>
+       - unexpected value "0"

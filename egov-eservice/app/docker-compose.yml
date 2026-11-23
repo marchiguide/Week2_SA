@@ -1,0 +1,32 @@
+# e-Service กลาง (เทศบาลนครตัวอย่าง · หน่วยงานสมมติ) · รันคำสั่งเดียว:
+#
+#   docker compose up --build -d                              # เว็บปกติ (test hook ปิด → /api/test/* = 404)
+#   TEST_MODE=1 docker compose up --build -d                  # เปิด test hook (ใช้รัน TEST-PLAN)
+#   TEST_MODE=1 BUG_MODE=B03,B07 docker compose up -d --force-recreate   # เปิดบั๊กตาม BUGS.md
+#
+# เปิดเว็บ: http://localhost:3000  (เปลี่ยนพอร์ตฝั่งเครื่อง: WEB_PORT=8080)
+# ฐานข้อมูล: DB_PATH=/data/app.db ใน container = ./data/app.db บนเครื่อง (TC-NFR-04 inspection อ่านไฟล์นี้)
+name: egov-eservice
+
+services:
+  web:
+    build: .
+    image: egov-eservice:local
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      DB_PATH: /data/app.db
+      TEST_MODE: ${TEST_MODE:-}
+      BUG_MODE: ${BUG_MODE:-}
+      BASE_URL: ${BASE_URL:-}
+      TZ: Asia/Bangkok
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped

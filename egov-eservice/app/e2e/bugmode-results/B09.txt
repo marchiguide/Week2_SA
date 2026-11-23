@@ -1,0 +1,8 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B09
+passed=50 failed=1 total=51
+ FAIL TC-PDPA-02 | failed | Error: off.reg1 /api/officer/queue?filter=all: ห้ามพบ \d{13} / expect(received).toBeNull() / Received: "1101700123456"
+
+### TC-PDPA-02 · API (JSON) ไม่ส่งเลขบัตรเต็
+Error: off.reg1 /api/officer/queue?filter=all: ห้ามพบ \d{13}
+expect(received).toBeNull()
+Received: "1101700123456"

@@ -1,0 +1,42 @@
+# docker image egov-eservice:local · TEST_MODE=1 · BUG_MODE=B10
+passed=48 failed=3 total=51
+ FAIL TC-DASH-01 | failed | Error: ธ.ค. ALL kpi-ontime-pct / expect(locator).toHaveText(expected) failed / Locator:  getByTestId('kpi-ontime-pct')
+ FAIL TC-DASH-02 | failed | Error: 2026-11 ALL kpi-ontime-pct / expect(locator).toHaveText(expected) failed / Locator:  getByTestId('kpi-ontime-pct')
+ FAIL TC-DASH-03 | failed | Error: พ.ย. kpi-ontime-pct / expect(locator).toHaveText(expected) failed / Locator:  getByTestId('kpi-ontime-pct')
+
+### TC-DASH-01 · Dashboard ตัวเลขเริ่มต้น
+Error: ธ.ค. ALL kpi-ontime-pct
+expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('kpi-ontime-pct')
+Expected: "–"
+Received: "0.0%"
+Timeout:  7000ms
+Call log:
+  - ธ.ค. ALL kpi-ontime-pct getByTestId('kpi-ontime-pct') with timeout 7000ms
+  - waiting for getByTestId('kpi-ontime-pct')
+    18 × locator resolved to <p class="kpi-value" data-testid="kpi-ontime-pct" aria-labelledby="lbl-kpi-ontime-pct">0.0%</p>
+       - unexpected value "0.0%"
+### TC-DASH-02 · Dashboard ย้อนหลัง พ.ย. ต.ค
+Error: 2026-11 ALL kpi-ontime-pct
+expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('kpi-ontime-pct')
+Expected: "85.7%"
+Received: "23.1%"
+Timeout:  7000ms
+Call log:
+  - 2026-11 ALL kpi-ontime-pct getByTestId('kpi-ontime-pct') with timeout 7000ms
+  - waiting for getByTestId('kpi-ontime-pct')
+    18 × locator resolved to <p class="kpi-value" data-testid="kpi-ontime-pct" aria-labelledby="lbl-kpi-ontime-pct">23.1%</p>
+       - unexpected value "23.1%"
+### TC-DASH-03 · ส่งออก Excel/PDF เท่าหน้าจอ
+Error: พ.ย. kpi-ontime-pct
+expect(locator).toHaveText(expected) failed
+Locator:  getByTestId('kpi-ontime-pct')
+Expected: "85.7%"
+Received: "23.1%"
+Timeout:  7000ms
+Call log:
+  - พ.ย. kpi-ontime-pct getByTestId('kpi-ontime-pct') with timeout 7000ms
+  - waiting for getByTestId('kpi-ontime-pct')
+    18 × locator resolved to <p class="kpi-value" data-testid="kpi-ontime-pct" aria-labelledby="lbl-kpi-ontime-pct">23.1%</p>
+       - unexpected value "23.1%"

@@ -1,0 +1,260 @@
+{
+ "goal": "สร้างเว็บ e-Service กลางตามชุดโจทย์ใน /workspace/egov-brief (อ่าน README.md ก่อน) ต้องทำตาม REQUIREMENTS.md CONTRACT.md TEST-DATA.md DECISIONS.md ครบทุกข้อ (ขัดกันให้ DECISIONS ชนะ) รันด้วย Docker Compose คำสั่งเดียว รองรับ TEST_MODE=1 และ BUG_MODE ตาม BUGS.md และมีชุด Playwright ครบทุก TC ใน TEST-PLAN.md · stack: Node.js 20 + Express + SQLite (DB_PATH) + หน้า HTML ฝั่งเซิร์ฟเวอร์ + Playwright (TypeScript) · ทุกบล็อกโดเมนต้องฝังบั๊ก BUG_MODE ของตัวเองตาม BUGS.md (ปิดเมื่อไม่ตั้ง BUG_MODE) · ไฟล์โจทย์ที่ต้องอ่านของแต่ละบล็อกระบุไว้ท้ายเกณฑ์เสร็จ (อ่าน: …)",
+ "name": "egov-eservice",
+ "blocks": [
+  {
+   "id": "B01",
+   "title": "โครงโปรเจกต์ + compose + DB + test hook",
+   "size": "L",
+   "depends_on": [],
+   "skill": "yolo",
+   "difficulty": 4,
+   "output": "docker-compose.yml",
+   "done": "docker compose up คำสั่งเดียวเปิดเว็บได้ · schema ครบทุกตาราง · POST /api/test/reset ล้าง session/ข้อมูลแล้วตั้งนาฬิกา 2026-12-01T09:00:00+07:00 · PUT /api/test/clock ใช้ได้ · ไม่ตั้ง TEST_MODE → /api/test/* ตอบ 404 · มี clock.now() ที่ทุกกฎต้องใช้ · ตัวอ่าน BUG_MODE · helper audit.log() · body ≥ 6 MB · อ่าน: README CONTRACT(§0 §1 test hook) DECISIONS(§0 §15) REQUIREMENTS(NFR)",
+   "reads": [
+    "README.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "REQUIREMENTS.md"
+   ]
+  },
+  {
+   "id": "B02",
+   "title": "ข้อมูล seed + วันหยุด",
+   "size": "M",
+   "depends_on": [
+    "B01"
+   ],
+   "skill": "yolo",
+   "difficulty": 2,
+   "output": "server/seed.js",
+   "done": "หลัง reset มีบัญชี ประชาชน เจ้าหน้าที่ 7 บัญชี บริการ SV-01..03 วันหยุด 4 วัน และคำขอตั้งต้นตรง TEST-DATA ทุกแถว (เลขคำขอ งานในมือ off.reg2 = 9) · ข้อมูลส่วนบุคคลเข้ารหัส · อ่าน: TEST-DATA DECISIONS(§3 §17)",
+   "reads": [
+    "TEST-DATA.md",
+    "DECISIONS.md"
+   ]
+  },
+  {
+   "id": "B03",
+   "title": "ยืนยันตัวตน + ลงทะเบียน + RBAC",
+   "size": "M",
+   "depends_on": [
+    "B01"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "server/routes/auth.js",
+   "done": "BR-01 checksum 13 หลัก · BR-02 OTP ผิด 3 ครั้งล็อก 15 นาที · BR-03 ลงทะเบียน · SSO เจ้าหน้าที่ + หน้าตั้งต้น 6 บทบาท · middleware สิทธิ์ตามตาราง route (403/redirect) · บั๊ก B06 (IDOR) · อ่าน: CONTRACT(§1 route) REQUIREMENTS(BR-01..03 BR-22 BR-29) DECISIONS(§1 §2) BUGS",
+   "reads": [
+    "CONTRACT.md",
+    "REQUIREMENTS.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B04",
+   "title": "แคตตาล็อก + ค่าธรรมเนียม + ร่าง",
+   "size": "M",
+   "depends_on": [
+    "B01"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "server/domain/fees.js",
+   "done": "BR-04 SV-01 ฿20×1–5 ฉบับ · BR-05 SV-03 1–100 = ฿1,000 · 101–500 = ฿1,000+฿10×(พื้นที่−100) · SV-02 ฿500 · ค่าขอบ 0/1/100/101/500/501 และข้อความ error ตรงตัวอักษร (en dash) · ร่างไม่มีเลขคำขอ · บั๊ก B01 · มี unit test ตารางค่าขอบทุกแถวใน REQUIREMENTS ผ่านครบ · อ่าน: REQUIREMENTS(BR-04 BR-05 BR-11) CONTRACT(ข้อความ error) DECISIONS(§3) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B05",
+   "title": "ไฟล์แนบ + เอกสารบังคับ",
+   "size": "M",
+   "depends_on": [
+    "B01"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "server/routes/files.js",
+   "done": "BR-06 ตรวจ magic bytes PDF/JPG/PNG · BR-07 5,242,880 ไบต์ผ่าน 5,242,881 ได้ 400 FILE_TOO_LARGE · สูงสุด 5 ไฟล์ · BR-08 บอกชื่อเอกสารที่ขาด · BR-29 สิทธิ์ดาวน์โหลด · บั๊ก B02 · อ่าน: REQUIREMENTS(BR-06..08 BR-29) CONTRACT DECISIONS(§4) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B06",
+   "title": "ชำระเงิน QR + เลขคำขอ",
+   "size": "M",
+   "depends_on": [
+    "B04"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "server/routes/payments.js",
+   "done": "BR-09 เลข EG-<พ.ศ.>-<6 หลัก> ออกตอนชำระ เริ่มใหม่ทุกปี ชำระพร้อมกันไม่ซ้ำ · BR-10 QR 14:59 ผ่าน 15:00 ได้ 410 · BR-11 ยอดล็อกตอน PENDING_PAYMENT · callback ซ้ำไม่ออกเลขซ้ำ · บั๊ก B05 · อ่าน: REQUIREMENTS(BR-09..11) CONTRACT(API ชำระ) DECISIONS(§6 §7) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B07",
+   "title": "SLA วันทำการ + ระดับเตือน + แจ้งเตือน",
+   "size": "M",
+   "depends_on": [
+    "B01"
+   ],
+   "skill": "yolo",
+   "difficulty": 4,
+   "output": "server/domain/sla.js",
+   "done": "BR-12 D0/ตัดรอบ 16:30/ข้ามวันหยุด ตรงตาราง TC-SLA-01 ทุกแถว · BR-13 หยุดนับระหว่าง NEED_FIX · BR-14 ปกติ/ใกล้ครบกำหนด/เกินกำหนด ขอบ 16:30:00/16:30:01 · BR-15 ผู้รับแจ้งเตือนไม่ซ้ำ · BR-20 ยกเลิกอัตโนมัติ 168 ชม. · บั๊ก B03 B04 · มี unit test ตารางค่าขอบทุกแถวใน REQUIREMENTS ผ่านครบ · อ่าน: REQUIREMENTS(BR-12..15 BR-20) DECISIONS(§0 §8) TEST-PLAN(SLA ใช้เทียบค่า) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "DECISIONS.md",
+    "TEST-PLAN.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B08",
+   "title": "งานเจ้าหน้าที่ + เอกสารดิจิทัล + PDPA",
+   "size": "L",
+   "depends_on": [
+    "B03",
+    "B06",
+    "B07"
+   ],
+   "skill": "yolo",
+   "difficulty": 4,
+   "output": "server/routes/workflow.js",
+   "done": "BR-16 ลำดับคิว · BR-17 รับเรื่องพร้อมกันคนที่ 2 ได้ 409 · BR-18 งานในมือ 10 · BR-19 ตีกลับ 2 ครั้ง เหตุผล ≥ 10 ตัว · BR-21 เส้นทาง SV-01/02/03 · BR-22 ยกเลิก · BR-23 ออกเอกสาร HMAC-SHA256 + /verify + อายุ · BR-24 ปิดบังเลขบัตรทั้งจอและ JSON · บั๊ก B07 B08 B09 B12 · อ่าน: REQUIREMENTS(BR-16..24 แผนภาพสถานะ) CONTRACT(API คำขอ) DECISIONS(§5 §9 §10 §11) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B09",
+   "title": "Dashboard + รายงาน + ส่งออก",
+   "size": "M",
+   "depends_on": [
+    "B07"
+   ],
+   "skill": "yolo",
+   "difficulty": 4,
+   "output": "server/routes/dashboard.js",
+   "done": "BR-25 รับเรื่อง/ปิดงาน/ทันกำหนด (closed_at ≤ กำหนด ขอบ 16:29:59/16:30:00/16:30:01) และค่า – เมื่อไม่มีงานปิด · BR-26 รายปีคิด % จากยอดรวม · ส่งออก Excel/PDF เท่าจอ + audit EXPORT · ตัวเลขตรง TC-DASH-01..04 · บั๊ก B10 · มี unit test ตารางค่าขอบทุกแถวใน REQUIREMENTS ผ่านครบ · อ่าน: REQUIREMENTS(BR-25 BR-26) CONTRACT(dashboard) DECISIONS(§12) TEST-DATA BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "TEST-DATA.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B10",
+   "title": "Audit Trail + ผู้ดูแลระบบ",
+   "size": "M",
+   "depends_on": [
+    "B03"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "server/routes/audit-admin.js",
+   "done": "BR-27 บันทึก 10 เหตุการณ์ครบฟิลด์ กรองตามเวลาไทย แก้/ลบได้ 405 · UNMASK ต้องมีเหตุผลและบันทึก · BR-28 ช่วงค่าที่แก้ได้ (ค่าธรรมเนียม 0–100,000 · SLA 1–60 · วันหยุดซ้ำ ✗) · บั๊ก B11 · อ่าน: REQUIREMENTS(BR-27 BR-28) CONTRACT(audit admin) DECISIONS(§13) BUGS",
+   "reads": [
+    "REQUIREMENTS.md",
+    "CONTRACT.md",
+    "DECISIONS.md",
+    "BUGS.md"
+   ]
+  },
+  {
+   "id": "B11",
+   "title": "หน้าเว็บประชาชน",
+   "size": "L",
+   "depends_on": [
+    "B03",
+    "B04",
+    "B05",
+    "B06"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "web/citizen.js",
+   "done": "หน้า /login /register /citizen ยื่นคำขอ แนบไฟล์ ชำระ QR ดูสถานะ ยกเลิก ส่งแก้ไข มี data-testid ข้อความ วันที่ เงิน data-iso data-status ตาม CONTRACT ครบ · ปุ่มที่ต้องไม่มีไม่ render · อ่าน: CONTRACT USER-STORIES(ฝั่งประชาชน) DECISIONS(§0)",
+   "reads": [
+    "CONTRACT.md",
+    "USER-STORIES.md",
+    "DECISIONS.md"
+   ]
+  },
+  {
+   "id": "B12",
+   "title": "หน้าเว็บเจ้าหน้าที่ หัวหน้า ผู้บริหาร ผู้ตรวจ ผู้ดูแล",
+   "size": "L",
+   "depends_on": [
+    "B08",
+    "B09",
+    "B10"
+   ],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "web/staff.js",
+   "done": "หน้า /officer/queue /head/approvals /dashboard /audit /admin/* และกระดิ่งแจ้งเตือน มี data-testid data-level data-role ตาม CONTRACT ครบ · เลขบัตรปิดบัง X-XXXX-XXXXX-45-6 · อ่าน: CONTRACT USER-STORIES(ฝั่งเจ้าหน้าที่/ผู้บริหาร/ผู้ตรวจ) DECISIONS",
+   "reads": [
+    "CONTRACT.md",
+    "USER-STORIES.md",
+    "DECISIONS.md"
+   ]
+  },
+  {
+   "id": "B13",
+   "title": "ชุด Playwright 51 TC จาก TEST-PLAN",
+   "size": "L",
+   "depends_on": [],
+   "skill": "yolo",
+   "difficulty": 3,
+   "output": "e2e/playwright.config.ts",
+   "done": "มี spec ครบ 51 TC ตาม TEST-PLAN ทุก TC เริ่มด้วย POST /api/test/reset แล้วล็อกอินใหม่ · assert ค่าตัวเลข/ข้อความตรงตัวและบอกค่าคาดหวังกับค่าจริง · TC สิทธิ์ยิง API ตรง ไม่ใช่ดูแค่ปุ่ม · `npx playwright test --list` นับได้ 51 · ห้ามอ่านโค้ดเว็บ · อ่าน: TEST-PLAN CONTRACT TEST-DATA เท่านั้น",
+   "reads": [
+    "TEST-PLAN.md",
+    "CONTRACT.md",
+    "TEST-DATA.md"
+   ]
+  },
+  {
+   "id": "B14",
+   "title": "รวมระบบ + Playwright เต็ม + BUG_MODE ทีละตัว",
+   "size": "L",
+   "depends_on": [
+    "B02",
+    "B11",
+    "B12",
+    "B13"
+   ],
+   "skill": "yolo",
+   "difficulty": 4,
+   "output": "REPORT-TEST.md",
+   "done": "TEST_MODE=1 ไม่มี BUG_MODE → 51/51 passed · BUG_MODE=B01..B12 ทีละตัว TC ที่ล้มตรงตาราง BUGS.md ที่เหลือผ่าน · ลองรวม B03,B07 และ B01,B05,B09 ล้มเท่า union · ตาราง triage ตาม BUGS.md §4 ครบ 13 แถว · อ่าน: BUGS TEST-PLAN README",
+   "reads": [
+    "BUGS.md",
+    "TEST-PLAN.md",
+    "README.md"
+   ],
+   "exclusive": true
+  }
+ ]
+}
