@@ -519,6 +519,21 @@ async function renderDashboard(el) {
   const nm = td.next_meeting;
   el.innerHTML = `
     <div class="dash">
+      <div class="hero dash-hero">
+        <div>
+          <h2>การบริหารงาน<em>อย่างมีประสิทธิภาพ</em></h2>
+          <p>จัดการงานเป็นระบบ · บริหารทีมเป็นเลิศ · พาองค์กรสู่ความสำเร็จอย่างยั่งยืน</p>
+        </div>
+        <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของงาน (${t.done}/${t.tasks})</div>
+      </div>
+      <div class="pillars dash-pillars">
+        ${pillar('🎯', 'c-green', 'ตั้งเป้าชัด', 'วางแผนเป็น', `${t.tasks} งานในแผน`)}
+        ${pillar('👥', 'c-navy', 'บริหารทีมได้', 'มีส่วนร่วม', `${t.meetings} การประชุมที่ผ่านมา`)}
+        ${pillar('📈', 'c-orange', 'ติดตามผลได้', 'เห็นความสำเร็จ', `ความคืบหน้าเฉลี่ย ${d.avg_progress}%`)}
+        ${pillar('💬', 'c-green', 'สื่อสารดี', 'ประสานงานเยี่ยม', `${t.events_upcoming} กิจกรรมใน 30 วัน`)}
+        ${pillar('💡', 'c-navy', 'พัฒนาต่อเนื่อง', 'องค์กรแห่งการเรียนรู้', `${t.notes} บันทึกความรู้`)}
+      </div>
+
       <div class="grid kpi dash-kpi">
         ${kpi('📋', 'c-navy', t.tasks, 'งานทั้งหมด', {})}
         ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', { status: 'done' })}
@@ -580,20 +595,6 @@ async function renderDashboard(el) {
         </div>
       </div>
 
-      <div class="hero dash-hero">
-        <div>
-          <h2>การบริหารงาน<em>อย่างมีประสิทธิภาพ</em></h2>
-          <p>จัดการงานเป็นระบบ · บริหารทีมเป็นเลิศ · พาองค์กรสู่ความสำเร็จอย่างยั่งยืน</p>
-        </div>
-        <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของงาน (${t.done}/${t.tasks})</div>
-      </div>
-      <div class="pillars dash-pillars">
-        ${pillar('🎯', 'c-green', 'ตั้งเป้าชัด', 'วางแผนเป็น', `${t.tasks} งานในแผน`)}
-        ${pillar('👥', 'c-navy', 'บริหารทีมได้', 'มีส่วนร่วม', `${t.meetings} การประชุมที่ผ่านมา`)}
-        ${pillar('📈', 'c-orange', 'ติดตามผลได้', 'เห็นความสำเร็จ', `ความคืบหน้าเฉลี่ย ${d.avg_progress}%`)}
-        ${pillar('💬', 'c-green', 'สื่อสารดี', 'ประสานงานเยี่ยม', `${t.events_upcoming} กิจกรรมใน 30 วัน`)}
-        ${pillar('💡', 'c-navy', 'พัฒนาต่อเนื่อง', 'องค์กรแห่งการเรียนรู้', `${t.notes} บันทึกความรู้`)}
-      </div>
     </div>`;
 }
 function kpi(ico, cls, val, label, filter) {
