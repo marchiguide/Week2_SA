@@ -4,3 +4,5 @@ egov-eservice/app/data/*.db-shm
 egov-eservice/app/data/*.db-wal
 .DS_Store
 Thumbs.db
+work-management-system/data/
+.playwright-mcp/

@@ -1,0 +1,14 @@
+{
+  "name": "work-management-system",
+  "version": "1.0.0",
+  "description": "Work Management System — tasks, meeting minutes, notes/passwords, calendar and overdue alerts",
+  "main": "server/index.js",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "SEED_DEMO=true node --watch server/index.js",
+    "test": "node --test tests/api.test.js"
+  },
+  "license": "MIT"
+}

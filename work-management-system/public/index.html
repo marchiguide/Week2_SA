@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Work Management System</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="40" height="40" />
+      <div>
+        <div class="brand-title">WORK MANAGEMENT</div>
+        <div class="brand-sub">SYSTEM</div>
+      </div>
+    </div>
+    <nav>
+      <a href="#dashboard" data-view="dashboard"><span class="ico">📊</span> แดชบอร์ด</a>
+      <a href="#tasks" data-view="tasks"><span class="ico">🎯</span> งาน (Tasks)</a>
+      <a href="#calendar" data-view="calendar"><span class="ico">📅</span> ปฏิทิน</a>
+      <a href="#meetings" data-view="meetings"><span class="ico">👥</span> บันทึกการประชุม</a>
+      <a href="#notes" data-view="notes"><span class="ico">📝</span> บันทึก / รหัสผ่าน</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="slogan">พัฒนาคน<br><b>พัฒนาองค์กร</b><br><span>สู่ความสำเร็จอย่างยั่งยืน</span></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="เมนู">☰</button>
+      <div class="page-head">
+        <h1 id="pageTitle">แดชบอร์ด</h1>
+        <div class="page-sub" id="pageSub">Effective Task Management</div>
+      </div>
+      <div class="top-actions">
+        <span class="clock" id="clock"></span>
+        <div class="bell-wrap">
+          <button class="icon-btn bell" id="bellBtn" aria-label="การแจ้งเตือน">🔔<span class="badge hidden" id="bellBadge">0</span></button>
+          <div class="dropdown hidden" id="notifPanel">
+            <div class="dropdown-head">
+              <b>การแจ้งเตือน</b>
+              <button class="link" id="enablePush">เปิดแจ้งเตือนบนเบราว์เซอร์</button>
+            </div>
+            <div id="notifList" class="notif-list"></div>
+          </div>
+        </div>
+        <button class="btn primary" id="quickAdd">＋ เพิ่มงาน</button>
+      </div>
+    </header>
+
+    <section class="view" id="view"></section>
+  </div>
+
+  <dialog id="modal">
+    <form method="dialog" id="modalForm" class="modal-form" novalidate>
+      <div class="modal-head">
+        <h2 id="modalTitle"></h2>
+        <button type="button" class="icon-btn" data-close aria-label="ปิด">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="form-error hidden" id="formError"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn danger ghost hidden" id="modalDelete">ลบ</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" data-close>ยกเลิก</button>
+        <button type="submit" class="btn primary" id="modalSave">บันทึก</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

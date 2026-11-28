@@ -1,0 +1,22 @@
+name: work-management-system
+
+services:
+  wms:
+    build: .
+    image: work-management-system:latest
+    container_name: work-management-system
+    ports:
+      - "8080:8080"
+    environment:
+      APP_TZ: Asia/Bangkok
+      # Key used to encrypt passwords stored in Notes (AES-256-GCM).
+      # Change it before first use, and keep it — changing it later makes old secrets unreadable.
+      SECRET_KEY: ${WMS_SECRET_KEY:-please-change-this-secret-key}
+      # Load demo data on first start (only when the database is empty)
+      SEED_DEMO: ${WMS_SEED_DEMO:-true}
+    volumes:
+      - wms-data:/data
+    restart: unless-stopped
+
+volumes:
+  wms-data:
