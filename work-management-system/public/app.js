@@ -49,6 +49,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('a[href^="http"]')) return; // external links inside cards
   const el = e.target.closest('[data-act],[data-open]');
   if (!el) return;
+  if (el.dataset.act === 'noop') return; // e.g. status dropdown inside a clickable card
   if (el.dataset.act) { e.preventDefault(); ACTIONS[el.dataset.act]?.(el, e); return; }
   const [kind, id] = el.dataset.open.split(':');
   openItem(kind, id);
@@ -56,6 +57,21 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.matches('input[type=range]')) e.target.nextElementSibling.textContent = e.target.value + '%';
 });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button][data-act]')) { e.preventDefault(); e.target.click(); }
+});
+// quick status change from a task card / row
+document.addEventListener('change', async (e) => {
+  const sel = e.target.closest('select.status-select');
+  if (!sel) return;
+  try {
+    const r = await api(`/api/tasks/${sel.dataset.id}`, { method: 'PATCH', body: { status: sel.value } });
+    toast(`"${r.title}" → ${LABEL.status[r.status]}`);
+    if (r.next_task) toast(`🔁 สร้างงานรอบถัดไป: ${thDate(r.next_task.due_date)}`);
+    refresh();
+  } catch (err) { toast(err.message, 'danger'); refresh(); }
+});
+const statusSelect = (t) => `<select class="status-select s-${t.status}" data-act="noop" data-id="${t.id}" aria-label="เปลี่ยนสถานะ: ${esc(t.title)}">${opts(LABEL.status, t.status)}</select>`;
 const dataAttr = (obj) => esc(JSON.stringify(obj));
 const argOf = (el) => (el.dataset.arg ? JSON.parse(el.dataset.arg) : {});
 
@@ -375,55 +391,99 @@ const state = { view: 'dashboard', taskMode: localStorage.getItem('wms.taskMode'
 async function renderDashboard(el) {
   const d = await api('/api/dashboard');
   const t = d.totals;
+  const td = d.today;
+  const ot = d.on_time;
   const pillar = (ico, cls, title, sub, metric) => `<div class="pillar"><div class="circle ${cls}">${ico}</div><b>${title}</b><span>${sub}</span><div class="metric">${metric}</div></div>`;
+  const filterArg = (f) => dataAttr(f);
+  const miniList = (items, empty) => items.length ? `<ul class="mini-list">${items.map((x) => `
+    <li data-open="task:${x.id}"><span class="t">${esc(x.title)}</span><span class="s">${x.due_date ? thDate(x.due_date) : 'ไม่มีกำหนด'}${x.assignee ? ' · ' + esc(x.assignee) : ''}</span></li>`).join('')}</ul>` : `<div class="mini-empty">${empty}</div>`;
+  const seeAll = (count, shown, filter, label = 'ดูทั้งหมด') => count ? `<button class="link see-all" data-act="filterTasks" data-arg="${filterArg(filter)}">${label}${count > shown ? ` (${count})` : ''} →</button>` : '';
+  const nm = td.next_meeting;
   el.innerHTML = `
-    <div class="hero">
-      <div>
-        <h2>การบริหารงาน<em>อย่างมีประสิทธิภาพ</em></h2>
-        <p>จัดการงานเป็นระบบ · บริหารทีมเป็นเลิศ · พาองค์กรสู่ความสำเร็จอย่างยั่งยืน</p>
+    <div class="dash">
+      <div class="grid kpi dash-kpi">
+        ${kpi('📋', 'c-navy', t.tasks, 'งานทั้งหมด', {})}
+        ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', { status: 'done' })}
+        ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', { overdue: '1' })}
+        ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', { due_soon: '1' })}
       </div>
-      <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของงาน</div>
-    </div>
-    <div style="height:18px"></div>
-    <div class="pillars">
-      ${pillar('🎯', 'c-green', 'ตั้งเป้าชัด', 'วางแผนเป็น', `${t.tasks} งานในแผน`)}
-      ${pillar('👥', 'c-navy', 'บริหารทีมได้', 'มีส่วนร่วม', `${t.meetings} การประชุมที่ผ่านมา`)}
-      ${pillar('📈', 'c-orange', 'ติดตามผลได้', 'เห็นความสำเร็จ', `ความคืบหน้าเฉลี่ย ${d.avg_progress}%`)}
-      ${pillar('💬', 'c-green', 'สื่อสารดี', 'ประสานงานเยี่ยม', `${t.events_upcoming} กิจกรรมใน 30 วัน`)}
-      ${pillar('💡', 'c-navy', 'พัฒนาต่อเนื่อง', 'องค์กรแห่งการเรียนรู้', `${t.notes} บันทึกความรู้`)}
-    </div>
-    <div style="height:18px"></div>
-    <div class="grid kpi">
-      ${kpi('📋', 'c-navy', t.tasks, 'งานทั้งหมด', 'goTasks')}
-      ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', 'goTasks')}
-      ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', 'showOverdue')}
-      ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', 'goTasks')}
-    </div>
-    <div style="height:18px"></div>
-    <div class="grid two">
-      <div class="card">
-        <div class="section-bar">งานที่ต้องติดตาม</div>
-        ${d.upcoming.length ? `<ul class="num-list">${d.upcoming.map((x, i) => `
-          <li data-open="task:${x.id}"><span class="num" style="${x.overdue ? 'background:var(--red)' : ''}">${i + 1}</span>
-            <div class="grow"><div class="t">${esc(x.title)}</div><div class="s">${thDate(x.due_date)} · ${esc(x.assignee || 'ไม่ระบุผู้รับผิดชอบ')} ${isRecurring(x) ? '· 🔁' : ''}</div></div>
-            ${dueChip(x)} ${prChip(x.priority)}</li>`).join('')}</ul>` : '<div class="empty">ไม่มีงานค้าง 🎉</div>'}
+
+      <div class="card today-card dash-today">
+        <div class="today-head"><div class="section-bar">วันนี้</div><span class="today-date">${thDate(d.now.slice(0, 10), false)}</span></div>
+        <div class="today-grid">
+          <div class="today-col danger">
+            <h4>⚠️ เลยกำหนด <span class="count">${td.overdue_count}</span></h4>
+            ${miniList(td.overdue, 'ไม่มีงานเลยกำหนด 🎉')}
+            ${seeAll(td.overdue_count, td.overdue.length, { overdue: '1' })}
+          </div>
+          <div class="today-col warning">
+            <h4>📌 ครบกำหนดวันนี้ <span class="count">${td.due_today_count}</span></h4>
+            ${miniList(td.due_today, 'ไม่มีงานครบกำหนดวันนี้')}
+            ${seeAll(td.due_today_count, td.due_today.length, { due_today: '1' })}
+          </div>
+          <div class="today-col info">
+            <h4>👥 ประชุมถัดไป</h4>
+            ${nm ? `<div class="next-meeting" data-open="meeting:${nm.id}">
+                <div class="t">${esc(nm.title)} ${nm.recurring ? '<span class="rec">🔁</span>' : ''}</div>
+                <div class="s">${thDate(nm.meeting_date, false)}${nm.start_time ? ' · ' + nm.start_time + ' น.' : ''}${nm.location ? ' · 📍 ' + esc(nm.location) : ''}</div>
+              </div>` : '<div class="mini-empty">ไม่มีการประชุมที่กำลังจะมาถึง</div>'}
+            <a class="link see-all" href="#meetings">ดูการประชุมทั้งหมด →</a>
+          </div>
+          <div class="today-col muted">
+            <h4>🗂️ งานยังไม่มีกำหนด <span class="count">${td.no_due_count}</span></h4>
+            ${miniList(td.no_due, 'ทุกงานมีวันกำหนดแล้ว')}
+            ${seeAll(td.no_due_count, td.no_due.length, { no_due: '1' })}
+          </div>
+        </div>
       </div>
-      <div class="card">
-        <div class="section-bar">ผลการดำเนินงาน</div>
-        ${Object.entries(LABEL.status).map(([k, l]) => { const n = d.by_status[k] || 0; const p = t.tasks ? Math.round((n / t.tasks) * 100) : 0; return `<div class="stat-row"><span>${l}</span><b>${n} งาน</b></div><div class="bar"><i style="width:${p}%;${k === 'done' ? '' : k === 'todo' ? 'background:#9aa6b8' : k === 'review' ? 'background:#e0b400' : 'background:var(--navy-2)'}"></i></div>`; }).join('')}
-        <div class="stat-row" style="margin-top:16px"><span>ส่งงานตรงเวลา (On-time)</span><b>${d.on_time_rate}%</b></div>
-        <div class="bar"><i style="width:${d.on_time_rate}%;background:var(--orange)"></i></div>
-        <h3 style="margin-top:20px">📅 7 วันข้างหน้า</h3>
-        ${d.agenda.length ? `<ul class="num-list">${d.agenda.map((a) => `<li data-open="${a.kind}:${a.id}"><span class="ev ${a.overdue ? 'overdue' : a.type}" style="width:12px;height:12px;padding:0;border-radius:50%"></span>
-          <div class="grow"><div class="t">${esc(a.title)}</div><div class="s">${thDate(a.start)} · ${LABEL.eventType[a.type]} ${a.recurring ? '· 🔁' : ''}</div></div></li>`).join('')}</ul>` : '<div class="empty">ไม่มีกิจกรรม</div>'}
+
+      <div class="grid two dash-main">
+        <div class="card">
+          <div class="section-bar">งานที่ต้องติดตาม</div>
+          ${d.upcoming.length ? `<ul class="num-list">${d.upcoming.map((x, i) => `
+            <li data-open="task:${x.id}"><span class="num" style="${x.overdue ? 'background:var(--red)' : ''}">${i + 1}</span>
+              <div class="grow"><div class="t">${esc(x.title)}</div><div class="s">${thDate(x.due_date)} · ${esc(x.assignee || 'ไม่ระบุผู้รับผิดชอบ')} ${isRecurring(x) ? '· 🔁' : ''}</div></div>
+              ${dueChip(x)} ${prChip(x.priority)}</li>`).join('')}</ul>` : '<div class="empty">ไม่มีงานค้าง 🎉</div>'}
+          ${d.upcoming_count > d.upcoming.length ? `<button class="link see-all" data-act="filterTasks" data-arg="${filterArg({})}">ดูงานทั้งหมด (${d.upcoming_count} งานที่มีกำหนด) →</button>` : ''}
+        </div>
+        <div class="card">
+          <div class="section-bar">ผลการดำเนินงาน</div>
+          ${Object.entries(LABEL.status).map(([k, l]) => { const n = d.by_status[k] || 0; const p = t.tasks ? Math.round((n / t.tasks) * 100) : 0; return `<div class="stat-row stat-link" data-act="filterTasks" data-arg="${filterArg({ status: k })}"><span>${l}</span><b>${n} งาน</b></div><div class="bar"><i style="width:${p}%;${k === 'done' ? '' : k === 'todo' ? 'background:#9aa6b8' : k === 'review' ? 'background:#e0b400' : 'background:var(--navy-2)'}"></i></div>`; }).join('')}
+          <div class="stat-row" style="margin-top:16px"><span>ส่งงานตรงเวลา (On-time)</span><b>${ot.rate == null ? '–' : ot.rate + '%'}</b></div>
+          <div class="bar"><i style="width:${ot.rate || 0}%;background:var(--orange)"></i></div>
+          <div class="stat-note">${ot.total ? `ตรงเวลา <b>${ot.on_time}</b> จาก <b>${ot.total}</b> งาน` : 'ยังไม่มีงานที่เสร็จและมีวันกำหนด'} · นับเฉพาะงานที่มีทั้งวันกำหนดและเวลาที่ทำเสร็จ</div>
+          <h3 style="margin-top:20px">📅 7 วันข้างหน้า</h3>
+          ${d.agenda.length ? `<ul class="num-list">${d.agenda.map((a) => `<li data-open="${a.kind}:${a.id}"><span class="ev ${a.overdue ? 'overdue' : a.type}" style="width:12px;height:12px;padding:0;border-radius:50%"></span>
+            <div class="grow"><div class="t">${esc(a.title)}</div><div class="s">${thDate(a.start)} · ${LABEL.eventType[a.type]} ${a.recurring ? '· 🔁' : ''}</div></div></li>`).join('')}</ul>` : '<div class="empty">ไม่มีกิจกรรม</div>'}
+          <a class="link see-all" href="#calendar">เปิดปฏิทิน →</a>
+        </div>
+      </div>
+
+      <div class="hero dash-hero">
+        <div>
+          <h2>การบริหารงาน<em>อย่างมีประสิทธิภาพ</em></h2>
+          <p>จัดการงานเป็นระบบ · บริหารทีมเป็นเลิศ · พาองค์กรสู่ความสำเร็จอย่างยั่งยืน</p>
+        </div>
+        <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของงาน (${t.done}/${t.tasks})</div>
+      </div>
+      <div class="pillars dash-pillars">
+        ${pillar('🎯', 'c-green', 'ตั้งเป้าชัด', 'วางแผนเป็น', `${t.tasks} งานในแผน`)}
+        ${pillar('👥', 'c-navy', 'บริหารทีมได้', 'มีส่วนร่วม', `${t.meetings} การประชุมที่ผ่านมา`)}
+        ${pillar('📈', 'c-orange', 'ติดตามผลได้', 'เห็นความสำเร็จ', `ความคืบหน้าเฉลี่ย ${d.avg_progress}%`)}
+        ${pillar('💬', 'c-green', 'สื่อสารดี', 'ประสานงานเยี่ยม', `${t.events_upcoming} กิจกรรมใน 30 วัน`)}
+        ${pillar('💡', 'c-navy', 'พัฒนาต่อเนื่อง', 'องค์กรแห่งการเรียนรู้', `${t.notes} บันทึกความรู้`)}
       </div>
     </div>`;
 }
-function kpi(ico, cls, val, label, act) {
-  return `<div class="card kpi-card" style="cursor:pointer" data-act="${act}"><div class="kpi-ico ${cls}">${ico}</div><div><div class="kpi-val">${val}</div><div class="kpi-label">${label}</div></div></div>`;
+function kpi(ico, cls, val, label, filter) {
+  return `<div class="card kpi-card" role="button" tabindex="0" data-act="filterTasks" data-arg="${dataAttr(filter)}" title="ดู${label}"><div class="kpi-ico ${cls}">${ico}</div><div><div class="kpi-val">${val}</div><div class="kpi-label">${label}</div></div></div>`;
 }
-ACTIONS.goTasks = () => { location.hash = 'tasks'; };
-ACTIONS.showOverdue = () => { state.taskFilter = { overdue: '1' }; if (state.view === 'tasks') refresh(); else location.hash = 'tasks'; };
+// every dashboard number opens the task list filtered to exactly those tasks
+ACTIONS.filterTasks = (el) => {
+  state.taskFilter = argOf(el);
+  state.search = '';
+  if (state.view === 'tasks') refresh(); else { state.keepFilter = true; location.hash = 'tasks'; }
+};
 
 async function renderTasks(el) {
   const f = state.taskFilter;
@@ -439,6 +499,7 @@ async function renderTasks(el) {
       <div class="seg"><button data-mode="board" class="${state.taskMode === 'board' ? 'on' : ''}">▦ บอร์ด</button><button data-mode="list" class="${state.taskMode === 'list' ? 'on' : ''}">☰ รายการ</button></div>
       <button class="btn primary" data-act="new" data-arg='{"kind":"task"}'>＋ เพิ่มงาน</button>
     </div>
+    ${filterBar(f, tasks.length)}
     <div id="taskArea"></div>`;
   const area = $('#taskArea');
   if (state.taskMode === 'board') {
@@ -451,7 +512,7 @@ async function renderTasks(el) {
   } else {
     area.innerHTML = tasks.length ? `<table><thead><tr><th>#</th><th>งาน</th><th>ผู้รับผิดชอบ</th><th>กำหนดเสร็จ</th><th>ความสำคัญ</th><th>สถานะ</th><th style="width:140px">ความคืบหน้า</th></tr></thead>
       <tbody>${tasks.map((t, i) => `<tr class="${t.overdue ? 'overdue' : ''}" data-open="task:${t.id}"><td>${i + 1}</td><td><b>${esc(t.title)}</b><div style="font-size:12px;color:var(--muted)">${esc(t.category)} ${recBadge(t)}</div></td>
-        <td>${esc(t.assignee || '-')}</td><td>${thDate(t.due_date)} ${dueChip(t)}</td><td>${prChip(t.priority)}</td><td>${stChip(t.status)}</td>
+        <td>${esc(t.assignee || '-')}</td><td>${thDate(t.due_date)} ${dueChip(t)}</td><td>${prChip(t.priority)}</td><td>${statusSelect(t)}</td>
         <td><div class="bar"><i style="width:${t.progress}%"></i></div><span style="font-size:12px">${t.progress}%</span></td></tr>`).join('')}</tbody></table>` : '<div class="card empty">ไม่พบงาน</div>';
   }
   bindSearch('#taskSearch');
@@ -460,6 +521,23 @@ async function renderTasks(el) {
   $$('[data-mode]', el).forEach((b) => b.addEventListener('click', () => { state.taskMode = b.dataset.mode; localStorage.setItem('wms.taskMode', state.taskMode); refresh(); }));
 }
 const clean = (o) => Object.keys(o).forEach((k) => o[k] === undefined && delete o[k]);
+const FILTER_LABEL = {
+  overdue: () => '⚠️ งานเลยกำหนด', due_soon: () => '⏰ ใกล้ครบกำหนด', due_today: () => '📌 ครบกำหนดวันนี้', no_due: () => '🗂️ ยังไม่มีกำหนด',
+  status: (v) => `สถานะ: ${LABEL.status[v]}`, priority: (v) => `ความสำคัญ: ${LABEL.priority[v]}`,
+};
+function filterBar(f, count) {
+  const chips = Object.entries(f).filter(([k]) => FILTER_LABEL[k]).map(([k, v]) =>
+    `<span class="filter-chip">${FILTER_LABEL[k](v)}<button class="chip-x" data-act="removeFilter" data-arg="${dataAttr({ key: k })}" aria-label="เอาตัวกรองนี้ออก">✕</button></span>`);
+  if (state.search) chips.push(`<span class="filter-chip">🔍 "${esc(state.search)}"<button class="chip-x" data-act="removeFilter" data-arg='{"key":"search"}' aria-label="ล้างคำค้นหา">✕</button></span>`);
+  if (!chips.length) return '';
+  return `<div class="filter-bar"><span class="filter-label">ตัวกรองที่ใช้อยู่ · พบ <b>${count}</b> งาน</span>${chips.join('')}<button class="btn sm ghost" data-act="clearFilters">ล้างตัวกรองทั้งหมด</button></div>`;
+}
+ACTIONS.removeFilter = (el) => {
+  const { key } = argOf(el);
+  if (key === 'search') state.search = ''; else delete state.taskFilter[key];
+  refresh();
+};
+ACTIONS.clearFilters = () => { state.taskFilter = {}; state.search = ''; refresh(); };
 function taskCard(t) {
   return `<div class="task-card ${t.overdue ? 'overdue' : t.due_soon ? 'soon' : ''} ${t.status === 'done' ? 'done' : ''}" draggable="true" data-id="${t.id}" data-open="task:${t.id}">
     <div class="tt">${esc(t.title)}</div>
@@ -467,6 +545,7 @@ function taskCard(t) {
     <div class="meta">${prChip(t.priority)} ${dueChip(t)} ${recBadge(t)}</div>
     <div class="meta" style="margin-top:6px"><span>📅 ${thDate(t.due_date)}</span>${t.assignee ? `<span>👤 ${esc(t.assignee)}</span>` : ''}</div>
     <div class="bar"><i style="width:${t.progress}%"></i></div>
+    <div class="card-foot"><span class="hint">สถานะ</span>${statusSelect(t)}</div>
   </div>`;
 }
 function setupDnD(area) {
@@ -504,17 +583,17 @@ async function renderCalendar(el) {
   }
   const cls = (it) => it.kind === 'task' ? (it.status === 'done' ? 'done' : it.overdue ? 'overdue' : 'deadline') : it.type;
   const icon = (it) => it.kind === 'task' ? '🎯' : it.type === 'meeting' ? '👥' : it.type === 'reminder' ? '🔔' : it.type === 'deadline' ? '⏰' : '📌';
+  const sel = state.calSelected || ymd(today);
   const cells = [];
   for (let i = 0; i < 42; i++) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const key = ymd(d);
     const list = byDay[key] || [];
-    cells.push(`<div class="cal-cell ${d.getMonth() !== m.getMonth() ? 'other' : ''} ${key === ymd(today) ? 'today' : ''}" data-act="calDay" data-day="${key}">
+    cells.push(`<div class="cal-cell ${d.getMonth() !== m.getMonth() ? 'other' : ''} ${key === ymd(today) ? 'today' : ''} ${key === sel ? 'selected' : ''}" data-act="calDay" data-day="${key}" ${key === sel ? 'aria-current="date"' : ''}>
       <span class="dnum">${d.getDate()}</span>
       ${list.slice(0, 3).map((it) => `<div class="ev ${cls(it)}" title="${esc(it.title)}" data-open="${it.kind}:${it.id}">${icon(it)} ${it.start.length > 10 && !it.all_day && it.start.slice(0, 10) === key ? it.start.slice(11) + ' ' : ''}${esc(it.title)}</div>`).join('')}
       ${list.length > 3 ? `<div class="more">+${list.length - 3} รายการ</div>` : ''}</div>`);
   }
-  const sel = state.calSelected || ymd(today);
   const selList = byDay[sel] || [];
   const newBtn = (kind, preset, cls2, label) => `<button class="btn ${cls2} sm" data-act="new" data-arg="${dataAttr({ kind, preset })}">${label}</button>`;
   el.innerHTML = `
@@ -529,7 +608,7 @@ async function renderCalendar(el) {
     <div class="cal-grid">${TH_DOW.map((d) => `<div class="cal-dow">${d}</div>`).join('')}${cells.join('')}</div>
     <div class="card day-panel">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <h3 style="margin:0">📅 ${thDate(sel, false)}</h3><span class="spacer" style="flex:1"></span>
+        <h3 style="margin:0">📅 ${thDate(sel, false)} <span class="sel-note">วันที่เลือก</span></h3><span class="spacer" style="flex:1"></span>
         ${newBtn('event', { start: sel + 'T09:00' }, 'green', '＋ กิจกรรม')}
         ${newBtn('meeting', { meeting_date: sel, start_time: '09:00' }, '', '＋ ประชุม')}
         ${newBtn('task', { due_date: sel + 'T17:00' }, 'orange', '＋ งานที่ต้องเสร็จ')}
@@ -540,9 +619,23 @@ async function renderCalendar(el) {
     </div>`;
   $$('.cal-cell', el).forEach((c) => c.addEventListener('dblclick', () => eventForm({}, { start: c.dataset.day + 'T09:00' })));
 }
-ACTIONS.calMove = (el) => { const m = state.calMonth; state.calMonth = new Date(m.getFullYear(), m.getMonth() + argOf(el).n, 1); refresh(); };
+// keep the selected day inside the visible month: today when it is the current month, otherwise the 1st
+function selectMonth(month) {
+  state.calMonth = month;
+  const today = new Date();
+  const isCurrent = month.getFullYear() === today.getFullYear() && month.getMonth() === today.getMonth();
+  state.calSelected = isCurrent ? ymd(today) : ymd(month);
+}
+ACTIONS.calMove = (el) => { const m = state.calMonth; selectMonth(new Date(m.getFullYear(), m.getMonth() + argOf(el).n, 1)); refresh(); };
 ACTIONS.calToday = () => { state.calMonth = null; state.calSelected = null; refresh(); };
-ACTIONS.calDay = (el) => { state.calSelected = el.dataset.day; refresh(); };
+ACTIONS.calDay = (el) => {
+  const day = el.dataset.day;
+  state.calSelected = day;
+  // clicking a leading/trailing day from another month switches to that month
+  const [y, mo] = day.split('-').map(Number);
+  if (y !== state.calMonth.getFullYear() || mo - 1 !== state.calMonth.getMonth()) state.calMonth = new Date(y, mo - 1, 1);
+  refresh();
+};
 
 async function renderMeetings(el) {
   const list = await api('/api/meetings' + (state.search ? '?search=' + encodeURIComponent(state.search) : ''));
@@ -720,7 +813,8 @@ async function refresh() {
 function route() {
   const v = location.hash.slice(1) || 'dashboard';
   const next = VIEWS[v] ? v : 'dashboard';
-  if (next !== state.view) { state.search = ''; if (next !== 'tasks') state.taskFilter = {}; }
+  if (next !== state.view) { state.search = ''; if (!state.keepFilter) state.taskFilter = {}; }
+  state.keepFilter = false;
   state.view = next;
   $('#sidebar').classList.remove('open');
   $('#userPanel').classList.add('hidden');

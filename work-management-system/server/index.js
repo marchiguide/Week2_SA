@@ -161,6 +161,9 @@ function listTasks(q) {
   const now = nowLocal();
   let rows = db.prepare(sql).all(...params).map((t) => taskOut(t, now));
   if (q.overdue === '1') rows = rows.filter((t) => t.overdue);
+  if (q.due_soon === '1') rows = rows.filter((t) => t.due_soon);
+  if (q.due_today === '1') rows = rows.filter((t) => t.status !== 'done' && t.due_date.slice(0, 10) === now.slice(0, 10));
+  if (q.no_due === '1') rows = rows.filter((t) => t.status !== 'done' && !t.due_date);
   return rows;
 }
 
@@ -313,7 +316,17 @@ function dashboard() {
   const tasks = listTasks({});
   const by = (k) => tasks.reduce((acc, t) => ((acc[t[k]] = (acc[t[k]] || 0) + 1), acc), {});
   const done = tasks.filter((t) => t.status === 'done');
-  const onTime = done.filter((t) => !t.due_date || !t.completed_at || t.completed_at <= dueKey(t.due_date)).length;
+  // on-time rate only counts finished tasks that have both a due date and a completion time
+  const graded = done.filter((t) => t.due_date && t.completed_at);
+  const onTime = graded.filter((t) => t.completed_at <= dueKey(t.due_date)).length;
+  const today = now.slice(0, 10);
+  const open = tasks.filter((t) => t.status !== 'done');
+  const brief = (t) => ({ id: t.id, title: t.title, due_date: t.due_date, priority: t.priority, status: t.status, assignee: t.assignee, overdue: t.overdue, due_soon: t.due_soon, recurrence: t.recurrence });
+  const nextMeeting = db.prepare(`SELECT * FROM meetings WHERE meeting_date > ? OR (meeting_date = ? AND (start_time = '' OR start_time >= ?))
+    ORDER BY meeting_date, start_time LIMIT 1`).get(today, today, now.slice(11, 16));
+  const overdueList = open.filter((t) => t.overdue);
+  const dueTodayList = open.filter((t) => !t.overdue && t.due_date.slice(0, 10) === today);
+  const noDueList = open.filter((t) => !t.due_date);
   return {
     now,
     totals: {
@@ -324,10 +337,17 @@ function dashboard() {
       events_upcoming: db.prepare('SELECT COUNT(*) c FROM events WHERE start >= ? AND start <= ?').get(now.slice(0, 10), addDays(now, 30)).c,
     },
     completion_rate: tasks.length ? Math.round((done.length / tasks.length) * 100) : 0,
-    on_time_rate: done.length ? Math.round((onTime / done.length) * 100) : 0,
+    on_time: { on_time: onTime, total: graded.length, rate: graded.length ? Math.round((onTime / graded.length) * 100) : null },
+    today: {
+      overdue: overdueList.slice(0, 5).map(brief), overdue_count: overdueList.length,
+      due_today: dueTodayList.slice(0, 5).map(brief), due_today_count: dueTodayList.length,
+      no_due: noDueList.slice(0, 5).map(brief), no_due_count: noDueList.length,
+      next_meeting: nextMeeting ? { id: nextMeeting.id, title: nextMeeting.title, meeting_date: nextMeeting.meeting_date, start_time: nextMeeting.start_time, location: nextMeeting.location, recurring: !!nextMeeting.series_id } : null,
+    },
     avg_progress: tasks.length ? Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length) : 0,
     by_status: by('status'), by_priority: by('priority'),
-    upcoming: tasks.filter((t) => t.status !== 'done' && t.due_date).slice(0, 6),
+    upcoming: open.filter((t) => t.due_date).slice(0, 6),
+    upcoming_count: open.filter((t) => t.due_date).length,
     agenda: calendar(now.slice(0, 10), addDays(now, 7).slice(0, 10)).slice(0, 8),
   };
 }

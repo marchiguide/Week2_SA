@@ -252,6 +252,48 @@ test('dashboard stats', async () => {
   assert.ok(typeof d.data.completion_rate === 'number');
 });
 
+test('task filters used by dashboard cards: done, due_soon, due_today, no_due', async () => {
+  const today = iso(0, '23:58');
+  const a = await call('POST', '/api/tasks', { title: 'TEST f today', due_date: today });
+  const b = await call('POST', '/api/tasks', { title: 'TEST f nodue' });
+  const c = await call('POST', '/api/tasks', { title: 'TEST f done', due_date: iso(3), status: 'done' });
+  const ids = (r) => r.data.map((t) => t.id);
+  assert.ok(ids(await call('GET', '/api/tasks?due_today=1')).includes(a.data.id));
+  assert.ok(!ids(await call('GET', '/api/tasks?due_today=1')).includes(b.data.id));
+  assert.ok(ids(await call('GET', '/api/tasks?due_soon=1')).includes(a.data.id));
+  const nd = ids(await call('GET', '/api/tasks?no_due=1'));
+  assert.ok(nd.includes(b.data.id) && !nd.includes(a.data.id));
+  const done = await call('GET', '/api/tasks?status=done');
+  assert.ok(done.data.every((t) => t.status === 'done') && ids(done).includes(c.data.id));
+  for (const t of [a, b, c]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('on-time stat counts only done tasks with due date + completion, reported as X of Y', async () => {
+  const before = (await call('GET', '/api/dashboard')).data.on_time;
+  const late = await call('POST', '/api/tasks', { title: 'TEST late', due_date: iso(-2) });
+  await call('PATCH', `/api/tasks/${late.data.id}`, { status: 'done' });           // finished after due → late
+  const early = await call('POST', '/api/tasks', { title: 'TEST early', due_date: iso(5) });
+  await call('PATCH', `/api/tasks/${early.data.id}`, { status: 'done' });          // on time
+  const nodue = await call('POST', '/api/tasks', { title: 'TEST nodue done', status: 'done' }); // not graded
+  const after = (await call('GET', '/api/dashboard')).data.on_time;
+  assert.equal(after.total, before.total + 2, 'task without due date is not counted');
+  assert.equal(after.on_time, before.on_time + 1);
+  assert.equal(after.rate, Math.round((after.on_time / after.total) * 100));
+  for (const t of [late, early, nodue]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('today panel: overdue, due today, no due date, next meeting', async () => {
+  const o = await call('POST', '/api/tasks', { title: 'TEST today overdue', due_date: iso(-1) });
+  const n = await call('POST', '/api/tasks', { title: 'TEST today nodue' });
+  const m = await call('POST', '/api/meetings', { title: 'TEST next meeting', meeting_date: iso(0).slice(0, 10), start_time: '23:59' });
+  const td = (await call('GET', '/api/dashboard')).data.today;
+  assert.ok(td.overdue_count >= 1 && td.no_due_count >= 1);
+  assert.ok(td.overdue.length <= 5 && td.no_due.length <= 5);
+  assert.ok(td.next_meeting, 'has a next meeting');
+  for (const t of [o, n]) await call('DELETE', `/api/tasks/${t.data.id}`);
+  await call('DELETE', `/api/meetings/${m.data.id}`);
+});
+
 test('static files: security headers and no path traversal', async () => {
   const res = await fetch(BASE + '/');
   assert.equal(res.status, 200);
