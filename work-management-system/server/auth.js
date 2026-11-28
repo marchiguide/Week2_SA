@@ -1,4 +1,4 @@
-// Authentication: single admin account, cookie sessions, PIN-locked password vault
+// Authentication: user accounts (admin | member), cookie sessions, per-user PIN-locked password vault
 const crypto = require('node:crypto');
 const { db } = require('./db');
 
@@ -54,16 +54,32 @@ function validateUsername(u) {
   return null;
 }
 
+function validateDisplayName(n) {
+  if (typeof n !== 'string' || !n.trim() || n.trim().length > 60) return 'ชื่อที่แสดงต้องมี 1–60 ตัวอักษร';
+  if (n.trim().toLowerCase() === 'me') return 'ใช้ชื่อ "me" ไม่ได้ (สงวนไว้สำหรับ "งานของฉัน")';
+  return null;
+}
+const ROLES = ['admin', 'member'];
+
 // ---------- users ----------
 const userCount = () => db.prepare('SELECT COUNT(*) c FROM users').get().c;
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-const findUser = (username) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || '').trim());
+const findUser = (username) => db.prepare('SELECT * FROM users WHERE lower(username) = lower(?)').get(String(username || '').trim());
+const isAdmin = (u) => !!u && u.role === 'admin';
+/** Public fields only — never hashes. */
+const userOut = (u) => ({ id: u.id, username: u.username, display_name: u.display_name || u.username, role: u.role, active: !!u.active, must_reset: !!u.must_reset, created_at: u.created_at });
 
-function createUser(username, password, pin, nowLocal) {
-  const r = db.prepare('INSERT INTO users (username, pass_hash, pin_hash, created_at) VALUES (?, ?, ?, ?)')
-    .run(username.trim(), hashSecret(password), hashSecret(pin), nowLocal);
+/** pin = null → no PIN yet (an admin-created account sets its own PIN at first login). */
+function createUser({ username, displayName, password, pin = null, role = 'member', mustReset = false }, nowLocal) {
+  const r = db.prepare('INSERT INTO users (username, display_name, pass_hash, pin_hash, role, active, must_reset, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+    .run(username.trim(), (displayName || username).trim(), hashSecret(password), pin == null ? '' : hashSecret(pin), role, mustReset ? 1 : 0, nowLocal);
   return Number(r.lastInsertRowid);
 }
+/** A username / display name must not collide with another account's username or display name (both are used to match assignees). */
+function nameTaken(name, exceptId = 0) {
+  return !!db.prepare('SELECT 1 FROM users WHERE id <> ? AND (lower(username) = lower(?) OR lower(display_name) = lower(?))').get(exceptId, name.trim(), name.trim());
+}
+function killSessions(userId, exceptHash = '') { db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(userId, exceptHash); }
 
 // ---------- sessions ----------
 function parseCookies(header = '') {
@@ -90,7 +106,7 @@ function getSession(req) {
   const now = Date.now();
   if (s.expires_at < now) { db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash); return null; }
   const user = getUser(s.user_id);
-  if (!user) return null;
+  if (!user || !user.active) return null;
   let setCookie;
   // refresh at most once a minute to avoid a write per request
   if (s.expires_at - now < SESSION_IDLE_MS - 60_000) {
@@ -111,8 +127,8 @@ function lockVault(hash) { db.prepare('UPDATE sessions SET vault_until = 0 WHERE
 
 module.exports = {
   hashSecret, verifySecret, checkLock, recordFail, clearFails,
-  validatePassword, validatePin, validateUsername,
-  userCount, findUser, getUser, createUser,
+  validatePassword, validatePin, validateUsername, validateDisplayName, ROLES,
+  userCount, findUser, getUser, createUser, isAdmin, userOut, nameTaken, killSessions,
   createSession, getSession, destroySession, clearCookie, unlockVault, lockVault,
   VAULT_MS,
 };

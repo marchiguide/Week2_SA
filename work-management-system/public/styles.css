@@ -428,6 +428,7 @@ a.btn { text-decoration: none; display: inline-block; }
 .chip-x { border: none; background: var(--bg); width: 22px; height: 22px; border-radius: 50%; cursor: pointer; font-size: 11px; color: var(--muted); }
 .chip-x:hover { background: var(--red-soft); color: var(--red); }
 .filter-bar .btn { margin-left: auto; background: #fff; }
+.filter-bar .btn.green { background: var(--green); }
 
 /* quick status select */
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -565,4 +566,35 @@ a.btn { text-decoration: none; display: inline-block; }
   .views-bar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
   .view-chip { flex-shrink: 0; }
   .toolbar select { flex: 1 1 45%; min-width: 0; }
+}
+
+/* ===================== v1.4 multi-user ===================== */
+.nav-count { margin-left: auto; background: var(--orange); color: #fff; border-radius: 99px; padding: 0 8px; font-size: 12px; line-height: 20px; }
+.role-chip { display: inline-block; font-size: 11.5px; font-weight: 700; border-radius: 99px; padding: 1px 9px; background: var(--blue-soft); color: var(--navy-2); }
+.role-chip.admin { background: var(--orange-soft); color: #b45309; }
+.dropdown-head .role-chip { margin-left: 8px; }
+.who { white-space: nowrap; }
+.who.me { color: var(--green); font-weight: 700; }
+.who.free { color: var(--muted); border-bottom: 1px dashed #b9c3d6; }
+.scope-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.scope-note { font-size: 13.5px; color: var(--muted); }
+.scope-empty { font-size: 13.5px; background: var(--yellow-soft); border-radius: 99px; padding: 4px 12px; }
+.form-notice { background: var(--blue-soft); border: 1px solid #cfdaf3; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; color: var(--navy); }
+.view-chip.shared { border-style: dashed; }
+.private-chip { background: #f3e8ff; color: #6b21a8; margin-left: 4px; }
+.note-owner { font-size: 12px; color: var(--muted); margin-left: 6px; }
+.settings-grid .card.wide { grid-column: 1 / -1; }
+.users-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.users-table, .perm-table { box-shadow: none; }
+.users-table td, .perm-table td { cursor: default; vertical-align: top; }
+.users-table tbody tr, .perm-table tbody tr { cursor: default; }
+.users-table tr.inactive td { opacity: .55; }
+.users-table .hint { font-size: 12px; color: var(--muted); }
+.perm-table td:first-child { font-weight: 600; }
+.perm-table { font-size: 13.5px; }
+@media (max-width: 760px) {
+  .users-table thead, .perm-table thead { display: none; }
+  .users-table tr, .perm-table tr { display: grid; grid-template-columns: 1fr 1fr; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .users-table td, .perm-table td { border: none; padding: 3px 8px; }
+  .perm-table td:first-child { grid-column: 1 / -1; }
 }
