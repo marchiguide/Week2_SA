@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>สถาปัตยกรรม egov-eservice</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+Thai:wght@400;500;600&family=Noto+Serif+Thai:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', 'Noto Sans Thai', 'Leelawadee UI', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif Thai', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1280px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · egov-eservice</p>
+    <h1>สถาปัตยกรรมระบบ e-Service กลาง</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 544" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-diagram-title architecture-diagram-desc">
+        <title id="architecture-diagram-title">สถาปัตยกรรมระบบ e-Service กลาง</title>
+        <desc id="architecture-diagram-desc">ผู้ใช้และชุดทดสอบ Playwright ส่งคำขอ HTTP เข้าคอนเทนเนอร์ Docker ที่ผ่านด่าน hook และ session ก่อนกระจายไปหน้าเว็บ SSR, API ตามบทบาท และ test hook แล้วบันทึกลง SQLite บน volume</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- Zone: Docker container -->
+        <rect x="248" y="48" width="760" height="400" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="264" y="52" width="164" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="346" y="61" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace"
+              text-anchor="middle" letter-spacing="0.14em">DOCKER CONTAINER · WEB</text>
+
+        <!-- Arrows first (behind boxes) -->
+        <!-- Browser -> pipeline -->
+        <path d="M 200,156 H 232 Q 240,156 240,164 V 228 Q 240,236 248,236 H 280"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- Playwright -> pipeline -->
+        <path d="M 200,348 H 232 Q 240,348 240,340 V 276 Q 240,268 248,268 H 280"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- Pipeline -> SSR pages -->
+        <path d="M 456,228 H 488 Q 496,228 496,220 V 120 Q 496,112 504,112 H 536"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Pipeline -> API (primary) -->
+        <line x1="456" y1="252" x2="536" y2="252" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- Pipeline -> Test hooks (optional) -->
+        <path d="M 456,276 H 488 Q 496,276 496,284 V 384 Q 496,392 504,392 H 536"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <!-- API -> Domain rules -->
+        <path d="M 712,240 H 864 Q 872,240 872,232 V 144"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- API -> SQLite -->
+        <line x1="712" y1="264" x2="1064" y2="264" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Test hooks -> SQLite (optional) -->
+        <path d="M 712,392 H 1144 Q 1152,392 1152,384 V 300"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="504" y="162" width="36" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="522" y="171" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTML</text>
+
+        <rect x="504" y="316" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="540" y="325" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TEST_MODE=1</text>
+
+        <rect x="880" y="182" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="900" y="191" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RULES</text>
+
+        <rect x="884" y="244" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="898" y="253" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SQL</text>
+
+        <rect x="1160" y="336" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1180" y="345" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RESET</text>
+
+        <!-- Node: Users (input) -->
+        <rect x="40" y="124" width="160" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="124" width="160" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="48" y="132" width="32" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="64" y="141" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">USER</text>
+        <text x="120" y="164" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif" text-anchor="middle">ผู้ใช้ 5 บทบาท</text>
+        <text x="120" y="180" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">browser · :3000</text>
+
+        <!-- Node: Playwright (external) -->
+        <rect x="40" y="316" width="160" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="316" width="160" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="48" y="324" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="62" y="333" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">E2E</text>
+        <text x="120" y="356" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Playwright</text>
+        <text x="120" y="372" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">51 TC · TypeScript</text>
+
+        <!-- Node: Request pipeline (focal) -->
+        <rect x="280" y="204" width="176" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="280" y="204" width="176" height="96" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="288" y="212" width="24" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="300" y="221" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MW</text>
+        <text x="368" y="248" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif" text-anchor="middle">ด่านรับคำขอ</text>
+        <text x="368" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">hooks.onRequest · SLA</text>
+        <text x="368" y="280" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">loadSession → req.user</text>
+
+        <!-- Node: SSR pages (backend) -->
+        <rect x="536" y="80" width="176" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="536" y="80" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="544" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="558" y="97" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WEB</text>
+        <text x="624" y="120" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif" text-anchor="middle">หน้าเว็บ SSR</text>
+        <text x="624" y="136" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">web/citizen.js · staff.js</text>
+
+        <!-- Node: API routes (backend) -->
+        <rect x="536" y="220" width="176" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="536" y="220" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="544" y="228" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="558" y="237" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="624" y="260" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif" text-anchor="middle">API ตามบทบาท</text>
+        <text x="624" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">routes/*.js · RBAC</text>
+
+        <!-- Node: Test hooks (optional) -->
+        <rect x="536" y="360" width="176" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="536" y="360" width="176" height="64" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="544" y="368" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="560" y="377" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TEST</text>
+        <text x="624" y="400" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Test hooks</text>
+        <text x="624" y="416" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">/api/test/* · reset · clock</text>
+
+        <!-- Node: Domain rules (backend) -->
+        <rect x="784" y="80" width="176" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="80" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="792" y="88" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="806" y="97" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DOM</text>
+        <text x="872" y="120" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif" text-anchor="middle">กฎค่าธรรมเนียม · SLA</text>
+        <text x="872" y="136" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">domain/fees.js · sla.js</text>
+
+        <!-- Node: SQLite (store) -->
+        <rect x="1064" y="204" width="176" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="1064" y="204" width="176" height="96" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="1072" y="212" width="24" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="1084" y="221" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="1152" y="248" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">SQLite</text>
+        <text x="1152" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">./data/app.db</text>
+        <text x="1152" y="280" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">volume · 16 tables</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="472" x2="1240" y2="472" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="488" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="40" y="504" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="60" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">จุดหลัก</text>
+
+        <rect x="164" y="504" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="184" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">บริการในระบบ</text>
+
+        <rect x="316" y="504" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="336" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">ที่เก็บข้อมูล</text>
+
+        <rect x="456" y="504" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="476" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">ผู้ใช้</text>
+
+        <rect x="552" y="504" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="572" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">ชุดทดสอบภายนอก</text>
+
+        <rect x="712" y="504" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="732" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">เปิดเฉพาะโหมดทดสอบ</text>
+
+        <line x1="908" y1="510" x2="936" y2="510" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="944" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">HTTP</text>
+
+        <line x1="1000" y1="510" x2="1028" y2="510" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="1036" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">เส้นทางหลัก</text>
+
+        <line x1="1132" y1="510" x2="1160" y2="510" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="1168" y="514" fill="#4f5d75" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans Thai', 'Leelawadee UI', sans-serif">เรียกใช้</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
