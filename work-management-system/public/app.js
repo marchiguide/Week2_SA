@@ -71,24 +71,43 @@ document.addEventListener('change', async (e) => {
     refresh();
   } catch (err) { toast(err.message, 'danger'); refresh(); }
 });
-const statusSelect = (t) => `<select class="status-select s-${t.status}" data-act="noop" data-id="${t.id}" aria-label="เปลี่ยนสถานะ: ${esc(t.title)}">${opts(LABEL.status, t.status)}</select>`;
+// session.user is set before any view renders; tasks the user may not touch get a read-only status
+const statusSelect = (t) => `<select class="status-select s-${t.status}" data-act="noop" data-id="${t.id}" aria-label="เปลี่ยนสถานะ: ${esc(t.title)}"
+  ${taskAccess(t) === 'none' ? 'disabled title="เปลี่ยนสถานะได้เฉพาะผู้รับผิดชอบ ผู้สร้างงาน หรือผู้ดูแลระบบ"' : ''}>${opts(LABEL.status, t.status)}</select>`;
 const dataAttr = (obj) => esc(JSON.stringify(obj));
 const argOf = (el) => (el.dataset.arg ? JSON.parse(el.dataset.arg) : {});
 
 // ---------- auth ----------
-const session = { username: null, vaultUntil: 0 };
+const session = { username: null, user: null, vaultUntil: 0 };
+// permissions mirror the server (server/index.js "permissions"); the UI only hides what the API would refuse
+const ROLE_LABEL = { admin: 'ผู้ดูแลระบบ', member: 'สมาชิก' };
+const me = () => session.user || {};
+const isAdmin = () => me().role === 'admin';
+/** 'full' (admin / creator) · 'progress' (assigned to me) · 'none' */
+const taskAccess = (t) => (isAdmin() || (t.created_by && t.created_by === me().id) ? 'full' : t.assignee_user_id && t.assignee_user_id === me().id ? 'progress' : 'none');
+const PROGRESS_KEYS = ['status', 'progress', 'checklist', 'blocked', 'blocked_reason'];
+const canDeleteOwned = (x) => isAdmin() || (!!x.created_by && x.created_by === me().id);
+const canEditNote = (n) => !n.id || n.owner_id === me().id || (isAdmin() && n.category !== 'password');
 let authMode = 'login';
-function showAuth(setup) {
-  authMode = setup ? 'setup' : 'login';
+/** mode: 'login' | 'setup' (first admin) | 'reset' (account created/reset by an admin → choose own password + PIN) */
+function showAuth(mode) {
+  if (mode === true) mode = 'setup';
+  if (!mode) mode = 'login';
+  authMode = mode;
   document.body.classList.remove('booting');
   $('#authScreen').classList.remove('hidden');
-  $('#authTitle').textContent = setup ? 'ตั้งค่าบัญชีผู้ดูแลระบบ' : 'เข้าสู่ระบบ';
-  $('#authSub').textContent = setup ? 'ใช้งานครั้งแรก — สร้างชื่อผู้ใช้ รหัสผ่าน และ PIN' : 'การบริหารงานอย่างมีประสิทธิภาพ';
-  $('#authSubmit').textContent = setup ? 'สร้างบัญชีและเริ่มใช้งาน' : 'เข้าสู่ระบบ';
-  $('.setup-only').classList.toggle('hidden', !setup);
-  $('#a_password').autocomplete = setup ? 'new-password' : 'current-password';
+  const T = {
+    login: ['เข้าสู่ระบบ', 'การบริหารงานอย่างมีประสิทธิภาพ', 'เข้าสู่ระบบ', 'รหัสผ่าน'],
+    setup: ['ตั้งค่าบัญชีผู้ดูแลระบบ', 'ใช้งานครั้งแรก — สร้างชื่อผู้ใช้ รหัสผ่าน และ PIN', 'สร้างบัญชีและเริ่มใช้งาน', 'รหัสผ่าน'],
+    reset: ['ตั้งรหัสผ่านและ PIN ของคุณ', `สวัสดี ${session.user?.display_name || ''} — ผู้ดูแลสร้างบัญชีด้วยรหัสชั่วคราว กรุณาตั้งรหัสของคุณเอง`, 'บันทึกและเริ่มใช้งาน', 'รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)'],
+  }[mode];
+  [$('#authTitle').textContent, $('#authSub').textContent, $('#authSubmit').textContent, $('#a_passLabel').textContent] = T;
+  $('.setup-only').classList.toggle('hidden', mode === 'login');
+  $('#a_userWrap').classList.toggle('hidden', mode === 'reset');
+  $('#a_nameWrap').classList.toggle('hidden', mode !== 'setup');
+  $('#a_password').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
   $('#authError').classList.add('hidden');
-  $('#a_username').focus();
+  (mode === 'reset' ? $('#a_password') : $('#a_username')).focus();
   stopPolling();
 }
 $('#authForm').addEventListener('submit', async (e) => {
@@ -96,9 +115,11 @@ $('#authForm').addEventListener('submit', async (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   const err = $('#authError');
   try {
+    if (authMode !== 'login' && f.password !== f.password2) throw new Error('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
     if (authMode === 'setup') {
-      if (f.password !== f.password2) throw new Error('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
-      await api('/api/auth/setup', { method: 'POST', body: { username: f.username, password: f.password, pin: f.pin } });
+      await api('/api/auth/setup', { method: 'POST', body: { username: f.username, display_name: f.display_name, password: f.password, pin: f.pin } });
+    } else if (authMode === 'reset') {
+      await api('/api/auth/first-login', { method: 'POST', body: { new_password: f.password, new_pin: f.pin } });
     } else {
       await api('/api/auth/login', { method: 'POST', body: { username: f.username, password: f.password } });
     }
@@ -109,7 +130,7 @@ $('#authForm').addEventListener('submit', async (e) => {
 });
 async function logout() {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-  session.username = null;
+  session.username = null; session.user = null;
   sessionStorage.removeItem('wms.notified');
   $('#view').innerHTML = '';
   showAuth(false);
@@ -160,21 +181,32 @@ function maskAllSecrets() {
 const modal = $('#modal');
 let modalHandlers = null;
 // suggestions for project / assignee inputs (refreshed on every view render)
-const lookups = { projects: [], assignees: [] };
+const lookups = { projects: [], assignees: [], users: [] };
 async function loadLookups() {
   try {
-    const [p, a] = await Promise.all([api('/api/projects'), api('/api/assignees')]);
+    const [p, a, u] = await Promise.all([api('/api/projects'), api('/api/assignees'), api('/api/users')]);
     lookups.projects = p.map((x) => x.name);
     lookups.assignees = a.map((x) => x.name);
+    lookups.users = u;
   } catch { /* ignore */ }
 }
+// accounts first (picking one links the task to that person's "งานของฉัน"), then old free-text names
+const freeTextPeople = () => lookups.assignees.filter((n) => !lookups.users.some((u) => u.display_name === n));
 const datalists = () => `<datalist id="projList">${lookups.projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
-  <datalist id="peopleList">${lookups.assignees.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>`;
+  <datalist id="peopleList">${lookups.users.filter((u) => u.active).map((u) => `<option value="${esc(u.display_name)}" label="👤 บัญชีผู้ใช้ @${esc(u.username)}">`).join('')}
+  ${freeTextPeople().map((p) => `<option value="${esc(p)}" label="ชื่อทั่วไป (ไม่มีบัญชี)">`).join('')}</datalist>`;
+/** assignee label: linked account vs free text; "me" highlighted */
+const whoChip = (t) => {
+  if (!t.assignee) return '';
+  if (t.assignee_user_id && t.assignee_user_id === me().id) return `<span class="who me" title="มอบหมายให้คุณ">🙋 ${esc(t.assignee)}</span>`;
+  return t.assignee_user_id ? `<span class="who" title="ผู้ใช้ในระบบ">👤 ${esc(t.assignee)}</span>` : `<span class="who free" title="ชื่อทั่วไป — ไม่ได้ผูกกับบัญชีผู้ใช้">👤 ${esc(t.assignee)}</span>`;
+};
 
 /** fields: [{name,label,type,options,full,hint,value,attrs}] · buttons: [{label, cls, onClick}] */
-function openForm({ title, fields, onSave, onDelete, onDeleteSeries, onPrint, saveLabel = 'บันทึก', extra = '', buttons = [] }) {
+function openForm({ title, fields, onSave, onDelete, onDeleteSeries, onPrint, saveLabel = 'บันทึก', extra = '', buttons = [], notice = '', readOnly = false }) {
   $('#modalTitle').textContent = title;
-  $('#modalBody').innerHTML = fields.map(fieldHtml).join('') + extra + datalists();
+  $('#modalBody').innerHTML = (notice ? `<div class="field full form-notice"><span>${notice}</span></div>` : '') + fields.map(fieldHtml).join('') + extra + datalists();
+  $('#modalSave').classList.toggle('hidden', readOnly);
   $('#formError').classList.add('hidden');
   $('#modalDelete').classList.toggle('hidden', !onDelete);
   $('#modalDeleteSeries').classList.toggle('hidden', !onDeleteSeries);
@@ -267,8 +299,14 @@ const projChip = (p) => (p ? `<span class="proj-chip" data-act="openProject" dat
 function taskForm(t = {}, preset = {}, { duplicate = false } = {}) {
   t = { priority: 'medium', status: 'todo', progress: 0, ...preset, ...t };
   const checklist = t.checklist || [];
+  const access = t.id ? taskAccess(t) : 'full';
+  const lock = (f) => (access === 'full' || (access === 'progress' && PROGRESS_KEYS.includes(f.name)) ? f : { ...f, attrs: `${f.attrs || ''} disabled` });
+  const creator = lookups.users.find((u) => u.id === t.created_by);
+  const notice = access === 'progress' ? '🙋 งานนี้มอบหมายให้คุณ — ปรับ<b>สถานะ ความคืบหน้า เช็กลิสต์</b> และ<b>สถานะติดขัด</b>ได้ ส่วนรายละเอียดอื่นแก้ได้โดยผู้สร้างงานหรือผู้ดูแลระบบ'
+    : access === 'none' ? `👀 ดูอย่างเดียว — แก้ไขได้เฉพาะผู้รับผิดชอบ ผู้สร้างงาน${creator ? ` (${esc(creator.display_name)})` : ''} หรือผู้ดูแลระบบ` : '';
   openForm({
-    title: duplicate ? 'ทำสำเนางาน — เลือกวันส่งก่อนบันทึก' : t.id ? 'แก้ไขงาน' : 'เพิ่มงานใหม่',
+    title: duplicate ? 'ทำสำเนางาน — เลือกวันส่งก่อนบันทึก' : !t.id ? 'เพิ่มงานใหม่' : access === 'full' ? 'แก้ไขงาน' : access === 'progress' ? 'อัปเดตงานของฉัน' : 'รายละเอียดงาน',
+    notice, readOnly: access === 'none',
     fields: [
       { name: 'title', label: 'ชื่องาน *', full: true, value: t.title, attrs: 'required maxlength="200"' },
       { name: 'goal', label: '🎯 เป้าหมาย / ผลลัพธ์ที่คาดหวัง (SMART)', full: true, value: t.goal, hint: 'เฉพาะเจาะจง · วัดผลได้ · ทำได้จริง · สอดคล้อง · มีกรอบเวลา' },
@@ -277,7 +315,8 @@ function taskForm(t = {}, preset = {}, { duplicate = false } = {}) {
       { name: 'status', label: 'สถานะ', type: 'select', options: LABEL.status, value: t.status },
       { name: 'start_date', label: 'วันที่เริ่ม', type: 'date', value: t.start_date },
       { name: 'due_date', label: duplicate ? 'กำหนดเสร็จ * (เลือกวันส่งของงานใหม่)' : 'กำหนดเสร็จ (วันที่ + เวลา)', type: 'datetime-local', value: t.due_date && t.due_date.length === 10 ? t.due_date + 'T17:00' : t.due_date, attrs: duplicate ? 'required' : '' },
-      { name: 'assignee', label: 'ผู้รับผิดชอบ', value: t.assignee, attrs: 'list="peopleList"' },
+      { name: 'assignee', label: 'ผู้รับผิดชอบ', value: t.assignee, attrs: 'list="peopleList" autocomplete="off"',
+        hint: t.assignee && !t.assignee_user_id ? 'ชื่อนี้ยังไม่ผูกกับบัญชีผู้ใช้ — เลือกจากรายชื่อเพื่อให้ขึ้นใน "งานของฉัน" ของคนนั้น' : 'เลือกผู้ใช้จากรายชื่อ หรือพิมพ์ชื่อคนนอกระบบ' },
       { name: 'project', label: '📁 โครงการ', value: t.project, attrs: 'list="projList" maxlength="80"', hint: 'พิมพ์ชื่อใหม่เพื่อสร้างโครงการ' },
       { name: 'category', label: 'หมวดหมู่', value: t.category || 'งานทั่วไป', attrs: 'list="catList"' },
       { name: 'remind_minutes', label: '⏰ แจ้งเตือนล่วงหน้า', type: 'select', options: REMIND('2 วัน'), value: t.remind_minutes ?? '' },
@@ -287,18 +326,21 @@ function taskForm(t = {}, preset = {}, { duplicate = false } = {}) {
       { name: 'progress', label: 'ความคืบหน้า', type: 'range', full: true, value: t.progress },
       { name: 'blocked', label: '🚧 ติดขัด — ต้องการความช่วยเหลือ', type: 'checkbox', value: t.blocked },
       { name: 'blocked_reason', label: 'เหตุผลที่ติดขัด *', value: t.blocked_reason, attrs: 'maxlength="300" placeholder="เช่น รอข้อมูลจากฝ่ายขาย"' },
-    ],
+    ].map(lock),
     extra: `<datalist id="catList">${['งานทั่วไป', 'วางแผน', 'บริหารทีม', 'ติดตามผล', 'สื่อสาร/ประสานงาน', 'ปรับปรุงงาน', 'จัดการความรู้', 'พัฒนาบุคลากร', 'จากการประชุม'].map((c) => `<option value="${c}">`).join('')}</datalist>`,
     buttons: t.id ? [{ label: '📄 ทำสำเนา', onClick: () => duplicateTask(t) }] : [],
     onSave: async (d) => {
       if (duplicate && !d.due_date) throw new Error('กรุณาเลือกวันส่งของงานใหม่ก่อนบันทึก');
       if (d.blocked && !d.blocked_reason.trim()) throw new Error('กรุณาระบุเหตุผลที่ติดขัด');
-      const r = await api(t.id ? `/api/tasks/${t.id}` : '/api/tasks', { method: t.id ? 'PUT' : 'POST', body: d });
+      // an assignee may only send the progress fields (the API refuses anything else)
+      const body = access === 'progress' ? Object.fromEntries(Object.entries(d).filter(([k]) => PROGRESS_KEYS.includes(k))) : d;
+      const r = await api(t.id ? `/api/tasks/${t.id}` : '/api/tasks', { method: t.id ? (access === 'progress' ? 'PATCH' : 'PUT') : 'POST', body });
       toast(duplicate ? 'สร้างงานจากสำเนาแล้ว' : t.id ? 'บันทึกงานแล้ว' : 'เพิ่มงานแล้ว');
       if (r.next_task) toast(`🔁 สร้างงานรอบถัดไป: ${thDate(r.next_task.due_date)}`);
     },
-    onDelete: t.id ? () => api(`/api/tasks/${t.id}`, { method: 'DELETE' }) : null,
+    onDelete: t.id && access === 'full' ? () => api(`/api/tasks/${t.id}`, { method: 'DELETE' }) : null,
   });
+  if (access === 'none') $$('#modalBody input, #modalBody select, #modalBody textarea, #modalBody .checklist-editor button, #modalBody .checklist-actions button').forEach((x) => { x.disabled = true; });
   $('#wrap_blocked_reason').classList.toggle('hidden', !t.blocked);
   $('#wrap_progress').classList.toggle('hidden', checklist.length > 0);
   if (duplicate) $('#f_due_date').focus();
@@ -400,8 +442,8 @@ function meetingForm(m = {}, preset = {}) {
       const r = await saveMeetingFromForm();
       toast(r.generated ? `บันทึกแล้ว · สร้างการประชุมที่เกิดซ้ำอีก ${r.generated} ครั้ง` : 'บันทึกการประชุมแล้ว');
     },
-    onDelete: m.id ? () => api(`/api/meetings/${m.id}`, { method: 'DELETE' }) : null,
-    onDeleteSeries: m.series_id ? () => api(`/api/meetings/${m.id}?scope=future`, { method: 'DELETE' }) : null,
+    onDelete: m.id && canDeleteOwned(m) ? () => api(`/api/meetings/${m.id}`, { method: 'DELETE' }) : null,
+    onDeleteSeries: m.series_id && canDeleteOwned(m) ? () => api(`/api/meetings/${m.id}?scope=future`, { method: 'DELETE' }) : null,
     onPrint: (d) => printMeeting({ ...m, ...d }),
   });
   renderActionTracker(m);
@@ -432,7 +474,9 @@ function printMeeting(m) {
 function noteForm(n = {}, preset = {}) {
   n = { category: 'general', ...preset, ...n };
   openForm({
-    title: n.id ? 'แก้ไขบันทึก' : 'เพิ่มบันทึก',
+    title: !n.id ? 'เพิ่มบันทึก' : canEditNote(n) ? 'แก้ไขบันทึก' : 'บันทึก (ดูอย่างเดียว)', readOnly: !canEditNote(n),
+    notice: n.id && !canEditNote(n) ? `👀 บันทึกของ ${esc(n.owner_name || 'ผู้อื่น')} — แก้ไขได้เฉพาะเจ้าของหรือผู้ดูแลระบบ` : n.category === 'password' ? '🔒 บันทึกประเภท "รหัสผ่าน" เห็นได้เฉพาะคุณคนเดียว (ผู้ดูแลระบบก็มองไม่เห็น) และต้องใส่ PIN ของคุณเพื่อดูรหัส'
+      : !n.id ? '💡 บันทึกทั่วไป / องค์ความรู้ / ไอเดีย แชร์ให้ทั้งทีมอ่าน · ประเภท "รหัสผ่าน" เห็นได้เฉพาะคุณ' : '',
     fields: [
       { name: 'title', label: 'หัวข้อ *', full: true, value: n.title, attrs: 'required' },
       { name: 'category', label: 'ประเภท', type: 'select', options: LABEL.noteCategory, value: n.category },
@@ -448,7 +492,7 @@ function noteForm(n = {}, preset = {}) {
       await api(n.id ? `/api/notes/${n.id}` : '/api/notes', { method: n.id ? 'PUT' : 'POST', body: d });
       toast('บันทึกแล้ว');
     },
-    onDelete: n.id ? () => api(`/api/notes/${n.id}`, { method: 'DELETE' }) : null,
+    onDelete: n.id && canEditNote(n) ? () => api(`/api/notes/${n.id}`, { method: 'DELETE' }) : null,
   });
 }
 function eventForm(e = {}, preset = {}) {
@@ -470,8 +514,8 @@ function eventForm(e = {}, preset = {}) {
       const r = await api(e.id ? `/api/events/${e.id}` : '/api/events', { method: e.id ? 'PUT' : 'POST', body: d });
       toast(r.generated ? `บันทึกแล้ว · สร้างกิจกรรมที่เกิดซ้ำอีก ${r.generated} ครั้ง` : 'บันทึกกิจกรรมแล้ว');
     },
-    onDelete: e.id ? () => api(`/api/events/${e.id}`, { method: 'DELETE' }) : null,
-    onDeleteSeries: e.series_id ? () => api(`/api/events/${e.id}?scope=future`, { method: 'DELETE' }) : null,
+    onDelete: e.id && canDeleteOwned(e) ? () => api(`/api/events/${e.id}`, { method: 'DELETE' }) : null,
+    onDeleteSeries: e.series_id && canDeleteOwned(e) ? () => api(`/api/events/${e.id}?scope=future`, { method: 'DELETE' }) : null,
   });
 }
 async function openItem(kind, id) {
@@ -496,6 +540,7 @@ const dueChip = (t) => t.overdue ? '<span class="chip overdue">⚠ เลยก�
 // ---------- views ----------
 const VIEWS = {
   dashboard: { title: 'แดชบอร์ด', sub: 'ภาพรวมการบริหารงานอย่างมีประสิทธิภาพ', render: renderDashboard },
+  mytasks: { title: 'งานของฉัน', sub: 'งานที่มอบหมายให้คุณ · อัปเดตสถานะและเช็กลิสต์ได้ทันที', render: renderTasks },
   tasks: { title: 'งาน (Tasks)', sub: 'ตั้งเป้าชัด วางแผนเป็น · ติดตามผลได้', render: renderTasks },
   calendar: { title: 'ปฏิทิน', sub: 'กิจกรรม · การประชุม · กำหนดส่งงาน', render: renderCalendar },
   projects: { title: 'โครงการ', sub: 'โครงการนี้ไปถึงไหนแล้ว และต้องตามอะไรต่อ', render: renderProjects },
@@ -503,27 +548,38 @@ const VIEWS = {
   notes: { title: 'บันทึก / รหัสผ่าน', sub: 'จัดการความรู้ · เก็บข้อมูลสำคัญอย่างปลอดภัย', render: renderNotes },
   settings: { title: 'ตั้งค่า & สำรองข้อมูล', sub: 'บัญชีผู้ใช้ · ความปลอดภัย · ส่งออกข้อมูล', render: renderSettings },
 };
-const state = { view: 'dashboard', taskMode: localStorage.getItem('wms.taskMode') || 'board', taskFilter: {}, calMonth: null, calSelected: null, noteCat: '', search: '', project: '', views: [] };
+const state = { view: 'dashboard', taskMode: localStorage.getItem('wms.taskMode') || 'board', taskFilter: {}, calMonth: null, calSelected: null, noteCat: '', search: '', project: '', views: [],
+  dashScope: localStorage.getItem('wms.dashScope') || 'me' }; // dashboard defaults to "my tasks"
 const DUE_LABEL = { overdue: '⚠️ เลยกำหนด', soon: '⏰ ใกล้ครบกำหนด', today: '📌 ครบกำหนดวันนี้', this_week: '📅 สัปดาห์นี้', next_week: '🗓️ สัปดาห์หน้า', none: '🗂️ ยังไม่มีกำหนด' };
 
 async function renderDashboard(el) {
-  const d = await api('/api/dashboard');
+  const scope = state.dashScope;
+  const d = await api('/api/dashboard?scope=' + scope);
   const t = d.totals;
   const td = d.today;
   const ot = d.on_time;
+  const mine = scope === 'me';
   const pillar = (ico, cls, title, sub, metric) => `<div class="pillar"><div class="circle ${cls}">${ico}</div><b>${title}</b><span>${sub}</span><div class="metric">${metric}</div></div>`;
-  const filterArg = (f) => dataAttr(f);
+  // in "my tasks" scope every link opens the task list filtered to my tasks
+  const filterArg = (f) => dataAttr(mine ? { assignee: 'me', ...f } : f);
   const miniList = (items, empty) => items.length ? `<ul class="mini-list">${items.map((x) => `
     <li data-open="task:${x.id}"><span class="t">${esc(x.title)}</span><span class="s">${x.due_date ? thDate(x.due_date) : 'ไม่มีกำหนด'}${x.assignee ? ' · ' + esc(x.assignee) : ''}</span></li>`).join('')}</ul>` : `<div class="mini-empty">${empty}</div>`;
   const seeAll = (count, shown, filter, label = 'ดูทั้งหมด') => count ? `<button class="link see-all" data-act="filterTasks" data-arg="${filterArg(filter)}">${label}${count > shown ? ` (${count})` : ''} →</button>` : '';
   const nm = td.next_meeting;
+  const scoped = (f) => (mine ? { assignee: 'me', ...f } : f);
   el.innerHTML = `
     <div class="dash">
+      <div class="scope-bar dash-scope">
+        <div class="seg" role="group" aria-label="ขอบเขตแดชบอร์ด">
+          <button data-scope="me" class="${mine ? 'on' : ''}">🙋 งานของฉัน</button><button data-scope="all" class="${mine ? '' : 'on'}">👥 ทั้งทีม</button></div>
+        <span class="scope-note">${mine ? `แสดงเฉพาะงานที่มอบหมายให้ <b>${esc(me().display_name)}</b>` : `แสดงงานของทุกคน (${d.team_tasks} งาน)`}</span>
+        ${mine && !t.tasks && d.team_tasks ? `<span class="scope-empty">ยังไม่มีงานที่มอบหมายให้คุณ — <button class="link" data-scope="all">ดูงานทั้งทีม (${d.team_tasks})</button></span>` : ''}
+      </div>
       <div class="grid kpi dash-kpi">
-        ${kpi('📋', 'c-navy', t.tasks, 'งานทั้งหมด', {})}
-        ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', { status: 'done' })}
-        ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', { due: 'overdue' })}
-        ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', { due: 'soon' })}
+        ${kpi('📋', 'c-navy', t.tasks, mine ? 'งานของฉัน' : 'งานทั้งหมด', scoped({}))}
+        ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', scoped({ status: 'done' }))}
+        ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', scoped({ due: 'overdue' }))}
+        ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', scoped({ due: 'soon' }))}
       </div>
 
       <div class="card today-card dash-today">
@@ -585,7 +641,7 @@ async function renderDashboard(el) {
           <h2>การบริหารงาน<em>อย่างมีประสิทธิภาพ</em></h2>
           <p>จัดการงานเป็นระบบ · บริหารทีมเป็นเลิศ · พาองค์กรสู่ความสำเร็จอย่างยั่งยืน</p>
         </div>
-        <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของงาน (${t.done}/${t.tasks})</div>
+        <div class="rate"><b>${d.completion_rate}%</b>อัตราความสำเร็จของ${mine ? 'งานของฉัน' : 'งาน'} (${t.done}/${t.tasks})</div>
       </div>
       <div class="pillars dash-pillars">
         ${pillar('🎯', 'c-green', 'ตั้งเป้าชัด', 'วางแผนเป็น', `${t.tasks} งานในแผน`)}
@@ -595,6 +651,11 @@ async function renderDashboard(el) {
         ${pillar('💡', 'c-navy', 'พัฒนาต่อเนื่อง', 'องค์กรแห่งการเรียนรู้', `${t.notes} บันทึกความรู้`)}
       </div>
     </div>`;
+  $$('[data-scope]', el).forEach((b) => b.addEventListener('click', () => {
+    state.dashScope = b.dataset.scope;
+    try { localStorage.setItem('wms.dashScope', state.dashScope); } catch { /* private mode */ }
+    refresh();
+  }));
 }
 function kpi(ico, cls, val, label, filter) {
   return `<div class="card kpi-card" role="button" tabindex="0" data-act="filterTasks" data-arg="${dataAttr(filter)}" title="ดู${label}"><div class="kpi-ico ${cls}">${ico}</div><div><div class="kpi-val">${val}</div><div class="kpi-label">${label}</div></div></div>`;
@@ -603,21 +664,26 @@ function kpi(ico, cls, val, label, filter) {
 ACTIONS.filterTasks = (el) => {
   state.taskFilter = argOf(el);
   state.search = '';
-  if (state.view === 'tasks') refresh(); else { state.keepFilter = true; location.hash = 'tasks'; }
+  const target = state.taskFilter.assignee === 'me' ? 'mytasks' : 'tasks';
+  if (state.view === target) refresh(); else { state.keepFilter = true; location.hash = target; }
 };
 
 async function renderTasks(el) {
   const f = state.taskFilter;
+  // "งานของฉัน" is the task page locked to assignee=me; clearing that filter moves to the full task page
+  if (state.view === 'mytasks' && f.assignee !== 'me') { state.keepFilter = true; state.keepSearch = true; location.hash = 'tasks'; return; }
+  if (state.view === 'tasks' && f.assignee === 'me') { state.keepFilter = true; state.keepSearch = true; location.hash = 'mytasks'; return; }
+  const myView = state.view === 'mytasks';
   const qs = new URLSearchParams({ ...f, ...(state.search ? { search: state.search } : {}) }).toString();
   const [tasks, views] = await Promise.all([api('/api/tasks?' + qs), loadViews()]);
   const sameFilter = (v) => JSON.stringify(Object.entries(v.filter).sort()) === JSON.stringify(Object.entries({ ...f, ...(state.search ? { search: state.search } : {}) }).sort());
   const sel = (id, label, map, value) => `<select id="${id}" aria-label="${label}"><option value="">${label}</option>${opts(map, value)}</select>`;
-  const people = Object.fromEntries(lookups.assignees.map((a) => [a, '👤 ' + a]));
+  const people = { me: '🙋 งานของฉัน', ...Object.fromEntries(lookups.assignees.map((a) => [a, '👤 ' + a])) };
   const projects = Object.fromEntries(lookups.projects.map((p) => [p, '📁 ' + p]));
   el.innerHTML = `
     <div class="views-bar">
       <span class="views-label">มุมมองที่บันทึก:</span>
-      ${views.map((v) => `<span class="view-chip ${sameFilter(v) ? 'on' : ''}"><button class="view-open" data-act="applyView" data-arg="${dataAttr({ id: v.id })}">${esc(v.name)} <b>${v.count}</b></button><button class="chip-x" data-act="deleteView" data-arg="${dataAttr({ id: v.id, name: v.name })}" aria-label="ลบมุมมอง ${esc(v.name)}">✕</button></span>`).join('') || '<span class="hint">ยังไม่มี — ตั้งตัวกรองแล้วกด "บันทึกมุมมองนี้"</span>'}
+      ${views.map((v) => `<span class="view-chip ${sameFilter(v) ? 'on' : ''} ${v.shared ? 'shared' : ''}"><button class="view-open" data-act="applyView" data-arg="${dataAttr({ id: v.id })}" title="${viewKind(v)}">${viewIcon(v)} ${esc(v.name)} <b>${v.count}</b></button>${canDeleteView(v) ? `<button class="chip-x" data-act="deleteView" data-arg="${dataAttr({ id: v.id, name: v.name })}" aria-label="ลบมุมมอง ${esc(v.name)}">✕</button>` : ''}</span>`).join('') || '<span class="hint">ยังไม่มี — ตั้งตัวกรองแล้วกด "บันทึกมุมมองนี้"</span>'}
     </div>
     <div class="toolbar">
       <input type="search" id="taskSearch" placeholder="🔍 ค้นหางาน / ผู้รับผิดชอบ / โครงการ" value="${esc(state.search)}">
@@ -630,8 +696,9 @@ async function renderTasks(el) {
       <span class="spacer"></span>
       <a class="btn ghost" href="/api/export/tasks.csv" download>⬇ Excel (CSV)</a>
       <div class="seg"><button data-mode="board" class="${state.taskMode === 'board' ? 'on' : ''}">▦ บอร์ด</button><button data-mode="list" class="${state.taskMode === 'list' ? 'on' : ''}">☰ รายการ</button></div>
-      <button class="btn primary" data-act="new" data-arg='{"kind":"task"}'>＋ เพิ่มงาน</button>
+      <button class="btn primary" data-act="new" data-arg="${dataAttr({ kind: 'task', preset: myView ? { assignee: me().display_name } : {} })}">＋ ${myView ? 'เพิ่มงานของฉัน' : 'เพิ่มงาน'}</button>
     </div>
+    ${myView && !tasks.length && !state.search && Object.keys(f).length === 1 ? `<div class="card empty">ยังไม่มีงานที่มอบหมายให้คุณ 🎉 — ผู้ดูแลหรือเพื่อนร่วมทีมเลือกชื่อ <b>${esc(me().display_name)}</b> ในช่อง "ผู้รับผิดชอบ" แล้วงานจะขึ้นที่นี่</div>` : ''}
     ${filterBar(f, tasks.length, views.some(sameFilter))}
     <div id="taskArea"></div>`;
   const area = $('#taskArea');
@@ -645,7 +712,7 @@ async function renderTasks(el) {
   } else {
     area.innerHTML = tasks.length ? `<table><thead><tr><th>#</th><th>งาน</th><th>ผู้รับผิดชอบ</th><th>กำหนดเสร็จ</th><th>ความสำคัญ</th><th>สถานะ</th><th style="width:140px">ความคืบหน้า</th></tr></thead>
       <tbody>${tasks.map((t, i) => `<tr class="${t.overdue ? 'overdue' : ''}" data-open="task:${t.id}"><td>${i + 1}</td><td><b>${esc(t.title)}</b>${t.blocked ? `<div class="blocked-note">🚧 ${esc(t.blocked_reason)}</div>` : ''}<div style="font-size:12px;color:var(--muted)">${esc(t.category)} ${projChip(t.project)} ${recBadge(t)}</div></td>
-        <td>${esc(t.assignee || '-')}</td><td>${thDate(t.due_date)} ${dueChip(t)}</td><td>${prChip(t.priority)}</td><td>${statusSelect(t)}</td>
+        <td>${whoChip(t) || '-'}</td><td>${thDate(t.due_date)} ${dueChip(t)}</td><td>${prChip(t.priority)}</td><td>${statusSelect(t)}</td>
         <td><div class="bar"><i style="width:${t.progress}%"></i></div><span style="font-size:12px">${t.checklist_total ? `☑ ${t.checklist_done}/${t.checklist_total} ขั้น` : t.progress + '%'}</span></td></tr>`).join('')}</tbody></table>` : '<div class="card empty">ไม่พบงาน</div>';
   }
   bindSearch('#taskSearch');
@@ -657,7 +724,7 @@ async function renderTasks(el) {
 const clean = (o) => Object.keys(o).forEach((k) => o[k] === undefined && delete o[k]);
 const FILTER_LABEL = {
   due: (v) => DUE_LABEL[v] || v, status: (v) => `สถานะ: ${LABEL.status[v]}`, priority: (v) => `ความสำคัญ: ${LABEL.priority[v]}`,
-  assignee: (v) => `👤 ${esc(v)}`, project: (v) => `📁 ${esc(v)}`, blocked: () => '🚧 ติดขัด',
+  assignee: (v) => (v === 'me' ? '🙋 งานของฉัน' : `👤 ${esc(v)}`), project: (v) => `📁 ${esc(v)}`, blocked: () => '🚧 ติดขัด',
 };
 function filterBar(f, count, alreadySaved) {
   const chips = Object.entries(f).filter(([k]) => FILTER_LABEL[k]).map(([k, v]) =>
@@ -675,6 +742,10 @@ ACTIONS.removeFilter = (el) => {
 ACTIONS.clearFilters = () => { state.taskFilter = {}; state.search = ''; refresh(); };
 
 // ---------- saved views ----------
+// personal views belong to one user; shared views (built-in or made by an admin) appear for everyone
+const viewIcon = (v) => (v.builtin ? '⭐' : v.shared ? '👥' : '');
+const viewKind = (v) => (v.builtin ? 'มุมมองมาตรฐานของระบบ (นับเฉพาะงานของคุณ)' : v.shared ? 'มุมมองที่แชร์ให้ทุกคน' : 'มุมมองส่วนตัวของคุณ');
+const canDeleteView = (v) => !v.builtin && (v.mine || (v.shared && isAdmin()));
 async function loadViews() {
   try { state.views = await api('/api/views'); } catch { state.views = []; }
   renderSideViews();
@@ -682,7 +753,7 @@ async function loadViews() {
 }
 function renderSideViews() {
   $('#sideViews').innerHTML = state.views.length ? `<div class="side-title">⭐ มุมมองที่บันทึก</div>${state.views.map((v) =>
-    `<a href="#tasks" class="side-view" data-act="applyView" data-arg="${dataAttr({ id: v.id })}"><span>${esc(v.name)}</span><b>${v.count}</b></a>`).join('')}` : '';
+    `<a href="#tasks" class="side-view" data-act="applyView" data-arg="${dataAttr({ id: v.id })}" title="${viewKind(v)}"><span>${viewIcon(v)} ${esc(v.name)}</span><b>${v.count}</b></a>`).join('')}` : '';
 }
 ACTIONS.applyView = (el) => {
   const v = state.views.find((x) => x.id === argOf(el).id);
@@ -690,15 +761,19 @@ ACTIONS.applyView = (el) => {
   const { search = '', ...filter } = v.filter;
   state.taskFilter = filter; state.search = search;
   $('#sidebar').classList.remove('open');
-  if (state.view === 'tasks') refresh(); else { state.keepFilter = true; state.keepSearch = true; location.hash = 'tasks'; }
+  const target = filter.assignee === 'me' ? 'mytasks' : 'tasks';
+  if (state.view === target) refresh(); else { state.keepFilter = true; state.keepSearch = true; location.hash = target; }
 };
 ACTIONS.saveView = () => {
   const filter = { ...state.taskFilter, ...(state.search ? { search: state.search } : {}) };
   const guess = Object.entries(filter).map(([k, v]) => (FILTER_LABEL[k] ? FILTER_LABEL[k](v) : `"${v}"`).replace(/<[^>]+>/g, '')).join(' · ');
   openForm({
     title: '💾 บันทึกมุมมองนี้',
-    fields: [{ name: 'name', label: 'ชื่อมุมมอง *', full: true, value: guess.slice(0, 60), attrs: 'required maxlength="60"', hint: `ตัวกรอง: ${esc(guess)} — เปิดได้ในคลิกเดียวจากแถบด้านบนและเมนูด้านข้าง` }],
-    onSave: async (d) => { await api('/api/views', { method: 'POST', body: { name: d.name, filter } }); toast(`บันทึกมุมมอง "${d.name}" แล้ว`); },
+    fields: [
+      { name: 'name', label: 'ชื่อมุมมอง *', full: true, value: guess.slice(0, 60), attrs: 'required maxlength="60"', hint: `ตัวกรอง: ${esc(guess)} — เปิดได้ในคลิกเดียวจากแถบด้านบนและเมนูด้านข้าง · เห็นเฉพาะคุณ` },
+      ...(isAdmin() ? [{ name: 'shared', label: '👥 แชร์ให้ทุกคนในทีม (ผู้ดูแลระบบเท่านั้น)', type: 'checkbox', full: true, value: false }] : []),
+    ],
+    onSave: async (d) => { await api('/api/views', { method: 'POST', body: { name: d.name, filter, shared: !!d.shared } }); toast(`บันทึกมุมมอง "${d.name}" แล้ว`); },
   });
 };
 ACTIONS.deleteView = async (el) => {
@@ -708,12 +783,12 @@ ACTIONS.deleteView = async (el) => {
 };
 
 function taskCard(t) {
-  return `<div class="task-card ${t.overdue ? 'overdue' : t.due_soon ? 'soon' : ''} ${t.status === 'done' ? 'done' : ''} ${t.blocked ? 'blocked' : ''}" draggable="true" data-id="${t.id}" data-open="task:${t.id}">
+  return `<div class="task-card ${t.overdue ? 'overdue' : t.due_soon ? 'soon' : ''} ${t.status === 'done' ? 'done' : ''} ${t.blocked ? 'blocked' : ''}" draggable="${taskAccess(t) !== 'none'}" data-id="${t.id}" data-open="task:${t.id}">
     ${t.blocked ? `<div class="blocked-banner" title="ติดขัด">🚧 ติดขัด: ${esc(t.blocked_reason)}</div>` : ''}
     <div class="tt">${esc(t.title)}</div>
     ${t.goal ? `<div style="font-size:12.5px;color:var(--green);margin-bottom:6px">🎯 ${esc(t.goal)}</div>` : ''}
     <div class="meta">${prChip(t.priority)} ${dueChip(t)} ${recBadge(t)} ${projChip(t.project)}</div>
-    <div class="meta" style="margin-top:6px"><span>📅 ${thDate(t.due_date)}</span>${t.assignee ? `<span>👤 ${esc(t.assignee)}</span>` : ''}</div>
+    <div class="meta" style="margin-top:6px"><span>📅 ${thDate(t.due_date)}</span>${whoChip(t)}</div>
     <div class="bar"><i style="width:${t.progress}%"></i></div>
     ${t.checklist_total ? `<div class="steps-line">☑ เสร็จ <b>${t.checklist_done}</b> จาก <b>${t.checklist_total}</b> ขั้น${t.checklist_done < t.checklist_total ? ` · ถัดไป: ${esc(t.checklist.find((c) => !c.done).text)}` : ' ✓'}</div>` : ''}
     <div class="card-foot"><span class="hint">สถานะ</span>${statusSelect(t)}</div>
@@ -944,8 +1019,9 @@ async function renderNotes(el) {
         ${n.pinned ? '<span class="pin">📌</span>' : ''}
         <h4>${esc(n.title)}</h4>
         <span class="chip ${n.category === 'password' ? 'p-high' : n.category === 'knowledge' ? 's-done' : 'p-medium'}">${LABEL.noteCategory[n.category]}</span>
+        ${n.category === 'password' ? '<span class="chip private-chip" title="เห็นได้เฉพาะคุณ">🔒 ส่วนตัว</span>' : n.owner_id !== me().id && n.owner_name ? `<span class="note-owner">โดย ${esc(n.owner_name)}</span>` : ''}
         ${n.username ? `<div style="font-size:13px;margin-top:8px">👤 ${esc(n.username)}</div>` : ''}
-        ${n.has_secret ? `<div class="secret-row" data-act="noop"><span>🔑</span><span class="val" data-secret="${n.id}">••••••••</span>
+        ${n.has_secret && n.owner_id === me().id ? `<div class="secret-row" data-act="noop"><span>🔑</span><span class="val" data-secret="${n.id}">••••••••</span>
           <button class="btn sm ghost" data-act="toggleSecret" data-arg='{"id":${n.id}}'>แสดง</button><button class="btn sm ghost" data-act="copySecret" data-arg='{"id":${n.id}}'>คัดลอก</button></div>` : ''}
         ${n.url ? `<div style="font-size:13px;margin:6px 0"><a href="${esc(/^https?:\/\//i.test(n.url) ? n.url : 'https://' + n.url)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(n.url)}</a></div>` : ''}
         ${n.content ? `<div class="body">${esc(n.content)}</div>` : ''}
@@ -979,31 +1055,22 @@ ACTIONS.copySecret = async (btn) => {
 // ---------- settings: account, security, backup / export ----------
 async function renderSettings(el) {
   const st = await api('/api/auth/status');
+  const u = st.user;
+  const admin = isAdmin();
+  const users = admin ? await api('/api/users') : [];
+  const userRow = (x) => `<tr class="${x.active ? '' : 'inactive'}">
+      <td><b>${esc(x.display_name)}</b>${x.id === u.id ? ' <span class="chip s-done">คุณ</span>' : ''}<div class="hint">@${esc(x.username)}</div></td>
+      <td><span class="role-chip ${x.role}">${ROLE_LABEL[x.role]}</span></td>
+      <td>${!x.active ? '<span class="chip s-todo">ปิดใช้งาน</span>' : x.must_reset ? '<span class="chip p-medium" title="ยังไม่ได้ตั้งรหัสผ่านของตัวเอง">รอเข้าใช้ครั้งแรก</span>' : '<span class="chip s-done">ใช้งานอยู่</span>'}</td>
+      <td>${x.open_tasks}</td>
+      <td><button class="btn sm ghost" data-act="editUser" data-arg="${dataAttr({ id: x.id })}">แก้ไข</button></td></tr>`;
   el.innerHTML = `
     <div class="settings-grid">
       <div class="card">
-        <div class="section-bar">สำรองและส่งออกข้อมูล</div>
-        <p>ดาวน์โหลดข้อมูลทั้งหมด (งาน ประชุม บันทึก กิจกรรม) เป็นไฟล์ JSON เก็บไว้ หรือส่งออกเพื่อใช้กับโปรแกรมอื่น</p>
-        <div class="actions">
-          <a class="btn primary" href="/api/export/backup" download>💾 สำรองข้อมูล (JSON)</a>
-          <a class="btn green" href="/api/export/tasks.csv" download>📊 งานทั้งหมด → Excel (CSV)</a>
-          <a class="btn orange" href="/api/export/calendar.ics" download>📅 ปฏิทิน → Google / Outlook (.ics)</a>
-        </div>
-        <p style="margin-top:14px">💡 รหัสผ่านในไฟล์สำรองยังคงถูกเข้ารหัส — กู้คืนได้เฉพาะเซิร์ฟเวอร์ที่ใช้ <code>WMS_SECRET_KEY</code> เดียวกัน</p>
-      </div>
-      <div class="card danger-zone">
-        <h3>♻️ กู้คืนข้อมูลจากไฟล์สำรอง</h3>
-        <p><b>ข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่</b>ด้วยข้อมูลในไฟล์ (บัญชีผู้ใช้ไม่ถูกเปลี่ยน) — แนะนำให้สำรองข้อมูลปัจจุบันก่อน</p>
-        <form id="restoreForm" novalidate>
-          <div class="field"><label for="r_file">ไฟล์สำรองข้อมูล (.json)</label><input type="file" id="r_file" accept=".json,application/json" required></div>
-          <div class="field"><label for="r_pass">ยืนยันด้วยรหัสผ่านเข้าระบบ</label><input type="password" id="r_pass" autocomplete="current-password" required></div>
-          <div class="form-error hidden" id="r_err"></div>
-          <button class="btn danger ghost" type="submit">กู้คืนข้อมูล</button>
-        </form>
-      </div>
-      <div class="card">
-        <div class="section-bar">บัญชีผู้ใช้</div>
-        <dl class="kv"><dt>ชื่อผู้ใช้</dt><dd>${esc(st.username)}</dd><dt>การดูรหัสผ่าน</dt><dd>${st.vault_unlocked_until > Date.now() ? '🔓 ปลดล็อกอยู่' : '🔒 ล็อก (ต้องใส่ PIN)'}</dd></dl>
+        <div class="section-bar">บัญชีของฉัน</div>
+        <dl class="kv"><dt>ชื่อที่แสดง</dt><dd>${esc(u.display_name)}</dd><dt>ชื่อผู้ใช้</dt><dd>${esc(u.username)}</dd>
+          <dt>สิทธิ์</dt><dd><span class="role-chip ${u.role}">${ROLE_LABEL[u.role]}</span></dd>
+          <dt>การดูรหัสผ่าน</dt><dd>${st.vault_unlocked_until > Date.now() ? '🔓 ปลดล็อกอยู่' : '🔒 ล็อก (ต้องใส่ PIN)'}</dd></dl>
         <h3 style="margin-top:18px">เปลี่ยนรหัสผ่านเข้าระบบ</h3>
         <form id="pwForm" novalidate>
           <div class="field"><label for="p_cur">รหัสผ่านปัจจุบัน</label><input type="password" id="p_cur" autocomplete="current-password"></div>
@@ -1015,7 +1082,7 @@ async function renderSettings(el) {
       </div>
       <div class="card">
         <div class="section-bar">เปลี่ยน PIN ดูรหัสผ่าน</div>
-        <p>PIN ใช้ปลดล็อกการดู/คัดลอกรหัสผ่านที่เก็บไว้ ครั้งละ 5 นาที</p>
+        <p>PIN ของคุณใช้ปลดล็อกการดู/คัดลอกรหัสผ่าน<b>ที่คุณเก็บไว้เอง</b> ครั้งละ 5 นาที — แต่ละคนมี PIN และคลังรหัสผ่านของตัวเอง</p>
         <form id="pinChangeForm" novalidate>
           <div class="field"><label for="pc_cur">รหัสผ่านเข้าระบบ</label><input type="password" id="pc_cur" autocomplete="current-password"></div>
           <div class="field"><label for="pc_new">PIN ใหม่ (ตัวเลข 4–8 หลัก)</label><input type="password" id="pc_new" inputmode="numeric" maxlength="8" autocomplete="off"></div>
@@ -1023,6 +1090,55 @@ async function renderSettings(el) {
           <button class="btn primary" type="submit">เปลี่ยน PIN</button>
         </form>
       </div>
+      ${admin ? `<div class="card wide">
+        <div class="users-head"><div class="section-bar">👥 ผู้ใช้งานในทีม (${users.filter((x) => x.active).length})</div><span class="spacer"></span>
+          <button class="btn primary" data-act="newUser">＋ เพิ่มผู้ใช้</button></div>
+        <p>สร้างบัญชีด้วย<b>รหัสผ่านชั่วคราว</b> แล้วแจ้งชื่อผู้ใช้ + รหัสชั่วคราวให้เจ้าตัว — เข้าระบบครั้งแรกจะต้องตั้งรหัสผ่านและ PIN ของตัวเอง (ผู้ดูแลไม่รู้รหัสจริงของใคร)</p>
+        <table class="users-table"><thead><tr><th>ชื่อ</th><th>สิทธิ์</th><th>สถานะ</th><th>งานค้าง</th><th></th></tr></thead><tbody>${users.map(userRow).join('')}</tbody></table>
+      </div>` : ''}
+      <div class="card wide">
+        <div class="section-bar">สิทธิ์การใช้งาน</div>
+        <table class="perm-table"><thead><tr><th>เรื่อง</th><th>ผู้ดูแลระบบ</th><th>สมาชิก</th></tr></thead><tbody>
+          <tr><td>ดูงาน ประชุม ปฏิทิน โครงการ</td><td>✅ ทั้งหมด</td><td>✅ ทั้งหมด (โปร่งใสทั้งทีม)</td></tr>
+          <tr><td>สร้างงาน / มอบหมายงาน</td><td>✅</td><td>✅ (เป็น "ผู้สร้างงาน")</td></tr>
+          <tr><td>งานที่<b>ตัวเองสร้าง</b></td><td>✅ แก้ไข / ลบ</td><td>✅ แก้ไข / ลบ</td></tr>
+          <tr><td>งานที่<b>มอบหมายให้ตัวเอง</b> (คนอื่นสร้าง)</td><td>✅ แก้ไข / ลบ</td><td>✏️ สถานะ · ความคืบหน้า · เช็กลิสต์ · ติดขัด · เลื่อนเตือน</td></tr>
+          <tr><td>งานของคนอื่น</td><td>✅ แก้ไข / ลบ</td><td>👀 ดูอย่างเดียว</td></tr>
+          <tr><td>บันทึกการประชุม / กิจกรรม</td><td>✅ แก้ไข / ลบ</td><td>✅ สร้าง/แก้ไขได้ทุกรายการ · ลบได้เฉพาะที่ตัวเองสร้าง</td></tr>
+          <tr><td>บันทึกทั่วไป / ความรู้ / ไอเดีย</td><td>✅ แก้ไข / ลบ ทุกรายการ</td><td>✅ อ่านทั้งหมด · แก้ไข/ลบเฉพาะของตัวเอง</td></tr>
+          <tr><td>🔒 รหัสผ่านที่เก็บไว้</td><td colspan="2">ส่วนตัวของแต่ละคน — <b>ผู้ดูแลระบบก็มองไม่เห็น</b> · ปลดล็อกด้วย PIN ของเจ้าของ</td></tr>
+          <tr><td>มุมมองที่บันทึก</td><td>✅ ส่วนตัว + แชร์ให้ทุกคน</td><td>✅ ส่วนตัว (เห็นมุมมองที่แชร์ได้)</td></tr>
+          <tr><td>จัดการผู้ใช้ · สำรอง/กู้คืนข้อมูล</td><td>✅</td><td>—</td></tr>
+          <tr><td>ส่งออก Excel (CSV) / ปฏิทิน (.ics)</td><td>✅</td><td>✅</td></tr>
+        </tbody></table>
+      </div>
+      ${admin ? `<div class="card">
+        <div class="section-bar">สำรองและส่งออกข้อมูล</div>
+        <p>ดาวน์โหลดข้อมูลทั้งหมด (งาน ประชุม บันทึก กิจกรรม มุมมอง) เป็นไฟล์ JSON เก็บไว้ หรือส่งออกเพื่อใช้กับโปรแกรมอื่น</p>
+        <div class="actions">
+          <a class="btn primary" href="/api/export/backup" download>💾 สำรองข้อมูล (JSON)</a>
+          <a class="btn green" href="/api/export/tasks.csv" download>📊 งานทั้งหมด → Excel (CSV)</a>
+          <a class="btn orange" href="/api/export/calendar.ics" download>📅 ปฏิทิน → Google / Outlook (.ics)</a>
+        </div>
+        <p style="margin-top:14px">💡 รหัสผ่านในไฟล์สำรองยังคงถูกเข้ารหัส — กู้คืนได้เฉพาะเซิร์ฟเวอร์ที่ใช้ <code>WMS_SECRET_KEY</code> เดียวกัน · บัญชีผู้ใช้ไม่อยู่ในไฟล์สำรอง</p>
+      </div>
+      <div class="card danger-zone">
+        <h3>♻️ กู้คืนข้อมูลจากไฟล์สำรอง</h3>
+        <p><b>ข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่</b>ด้วยข้อมูลในไฟล์ (บัญชีผู้ใช้ไม่ถูกเปลี่ยน) — แนะนำให้สำรองข้อมูลปัจจุบันก่อน</p>
+        <form id="restoreForm" novalidate>
+          <div class="field"><label for="r_file">ไฟล์สำรองข้อมูล (.json)</label><input type="file" id="r_file" accept=".json,application/json" required></div>
+          <div class="field"><label for="r_pass">ยืนยันด้วยรหัสผ่านเข้าระบบ</label><input type="password" id="r_pass" autocomplete="current-password" required></div>
+          <div class="form-error hidden" id="r_err"></div>
+          <button class="btn danger ghost" type="submit">กู้คืนข้อมูล</button>
+        </form>
+      </div>` : `<div class="card">
+        <div class="section-bar">ส่งออกข้อมูล</div>
+        <p>การสำรอง/กู้คืนข้อมูลทั้งระบบทำได้โดยผู้ดูแลระบบ — คุณส่งออกงานและปฏิทินไปใช้กับโปรแกรมอื่นได้</p>
+        <div class="actions">
+          <a class="btn green" href="/api/export/tasks.csv" download>📊 งานทั้งหมด → Excel (CSV)</a>
+          <a class="btn orange" href="/api/export/calendar.ics" download>📅 ปฏิทิน → Google / Outlook (.ics)</a>
+        </div>
+      </div>`}
     </div>`;
   const fail = (id, msg) => { const e = $(id); e.textContent = msg; e.classList.remove('hidden'); };
   $('#pwForm').onsubmit = async (e) => {
@@ -1034,6 +1150,7 @@ async function renderSettings(el) {
     e.preventDefault();
     try { await api('/api/auth/pin', { method: 'POST', body: { current_password: $('#pc_cur').value, new_pin: $('#pc_new').value } }); setVault(0); toast('เปลี่ยน PIN แล้ว'); refresh(); } catch (ex) { fail('#pc_err', ex.message); }
   };
+  if (!$('#restoreForm')) return; // admins only
   $('#restoreForm').onsubmit = async (e) => {
     e.preventDefault();
     const file = $('#r_file').files[0];
@@ -1050,6 +1167,51 @@ async function renderSettings(el) {
   };
 }
 
+// ---------- user management (admin) ----------
+function tempPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => abc[b % abc.length]).join('');
+}
+ACTIONS.newUser = () => openForm({
+  title: '＋ เพิ่มผู้ใช้ใหม่',
+  notice: '📨 แจ้ง<b>ชื่อผู้ใช้</b>และ<b>รหัสผ่านชั่วคราว</b>ให้เจ้าตัว — เมื่อเข้าระบบครั้งแรกจะต้องตั้งรหัสผ่านใหม่และ PIN ของตัวเอง',
+  fields: [
+    { name: 'username', label: 'ชื่อผู้ใช้ (ใช้เข้าระบบ) *', value: '', attrs: 'required maxlength="50" autocomplete="off" placeholder="เช่น somchai"', hint: 'ใช้ @ชื่อผู้ใช้ ใน Action Items ของการประชุมได้' },
+    { name: 'display_name', label: 'ชื่อที่แสดง *', value: '', attrs: 'required maxlength="60" placeholder="เช่น สมชาย"', hint: 'ชื่อนี้ใช้ในช่อง "ผู้รับผิดชอบ" — งานเดิมที่พิมพ์ชื่อนี้ไว้จะผูกกับบัญชีให้อัตโนมัติ' },
+    { name: 'password', label: 'รหัสผ่านชั่วคราว *', value: tempPassword(), attrs: 'required minlength="8" autocomplete="off"', hint: 'สุ่มให้แล้ว — คัดลอกไปแจ้งเจ้าตัว' },
+    { name: 'role', label: 'สิทธิ์', type: 'select', options: ROLE_LABEL, value: 'member' },
+  ],
+  saveLabel: 'สร้างบัญชี',
+  onSave: async (d) => {
+    const r = await api('/api/users', { method: 'POST', body: d });
+    toast(`สร้างบัญชี ${r.display_name} แล้ว${r.linked_tasks ? ` · ผูกงานเดิม ${r.linked_tasks} งาน` : ''}`);
+  },
+});
+ACTIONS.editUser = async (el) => {
+  const u = (await api('/api/users')).find((x) => x.id === argOf(el).id);
+  if (!u) return;
+  const self = u.id === me().id;
+  openForm({
+    title: `แก้ไขผู้ใช้: ${u.display_name}`,
+    notice: `ชื่อผู้ใช้ <b>@${esc(u.username)}</b> · งานค้าง ${u.open_tasks} งาน`,
+    fields: [
+      { name: 'display_name', label: 'ชื่อที่แสดง *', value: u.display_name, attrs: 'required maxlength="60"', hint: 'เปลี่ยนแล้วงานที่ผูกไว้จะแสดงชื่อใหม่ทันที' },
+      { name: 'role', label: 'สิทธิ์', type: 'select', options: ROLE_LABEL, value: u.role },
+      { name: 'active', label: 'เปิดใช้งานบัญชี (ปิด = เข้าระบบไม่ได้ งานเดิมยังอยู่)', type: 'checkbox', full: true, value: u.active, attrs: self ? 'disabled' : '' },
+      { name: 'reset_password', label: '🔑 รีเซ็ตรหัสผ่าน (ใส่รหัสชั่วคราวใหม่)', value: '', full: true, attrs: 'autocomplete="off" placeholder="เว้นว่าง = ไม่เปลี่ยน"',
+        hint: 'ผู้ใช้จะถูกออกจากระบบ และต้องตั้งรหัสผ่าน + PIN ใหม่เมื่อเข้าครั้งถัดไป' },
+    ],
+    buttons: [{ label: '🎲 สุ่มรหัสชั่วคราว', onClick: () => { $('#f_reset_password').value = tempPassword(); } }],
+    onSave: async (d) => {
+      const body = { display_name: d.display_name, role: d.role, active: self ? true : d.active };
+      if (d.reset_password.trim()) body.reset_password = d.reset_password.trim();
+      await api(`/api/users/${u.id}`, { method: 'PATCH', body });
+      toast(body.reset_password ? `รีเซ็ตรหัสผ่านของ ${d.display_name} แล้ว — แจ้งรหัสชั่วคราวให้เจ้าตัว` : 'บันทึกผู้ใช้แล้ว');
+      if (self) await boot();
+    },
+  });
+};
+
 function bindSearch(sel) {
   let timer;
   $(sel).addEventListener('input', (e) => { clearTimeout(timer); timer = setTimeout(() => { state.search = e.target.value; refresh().then(() => { const s = $(sel); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }); }, 300); });
@@ -1063,6 +1225,9 @@ async function refresh() {
   $('#pageSub').textContent = v.sub;
   $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === state.view));
   await loadLookups();
+  const myOpen = lookups.users.find((u) => u.id === me().id)?.open_tasks || 0;
+  $('#myCount').textContent = myOpen;
+  $('#myCount').classList.toggle('hidden', !myOpen);
   try { await v.render($('#view')); } catch (err) { if (err.status !== 401) $('#view').innerHTML = `<div class="card empty">โหลดข้อมูลไม่สำเร็จ: ${esc(err.message)}</div>`; }
   if (state.view !== 'tasks') loadViews(); // keep sidebar counts fresh
   loadNotifications();
@@ -1073,7 +1238,7 @@ function route() {
   const next = VIEWS[v] ? v : 'dashboard';
   if (next !== state.view) {
     if (!state.keepSearch) state.search = '';
-    if (!state.keepFilter) state.taskFilter = {};
+    if (!state.keepFilter) state.taskFilter = next === 'mytasks' ? { assignee: 'me' } : {};
   }
   state.keepFilter = false; state.keepSearch = false;
   state.project = next === 'projects' ? decodeURIComponent(rest.join('/')) : '';
@@ -1162,9 +1327,13 @@ tick(); setInterval(tick, 30_000);
 // ---------- boot ----------
 async function boot() {
   const st = await api('/api/auth/status');
-  if (!st.authenticated) { showAuth(st.setup_required); return; }
+  if (!st.authenticated) { showAuth(st.setup_required ? 'setup' : 'login'); return; }
+  session.user = st.user;
+  if (st.must_reset) { showAuth('reset'); return; }
   session.username = st.username;
-  $('#userName').textContent = '👤 ' + st.username;
+  $('#userName').textContent = '👤 ' + st.user.display_name;
+  $('#userRole').textContent = ROLE_LABEL[st.user.role];
+  document.body.classList.toggle('is-admin', isAdmin());
   setVault(st.vault_unlocked_until);
   document.body.classList.remove('booting');
   $('#authScreen').classList.add('hidden');

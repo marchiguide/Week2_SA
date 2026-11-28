@@ -21,8 +21,9 @@
       <h2 id="authTitle">เข้าสู่ระบบ</h2>
       <p class="auth-sub" id="authSub">การบริหารงานอย่างมีประสิทธิภาพ</p>
       <form id="authForm" novalidate>
-        <div class="field"><label for="a_username">ชื่อผู้ใช้</label><input id="a_username" name="username" autocomplete="username" required></div>
-        <div class="field"><label for="a_password">รหัสผ่าน</label><input id="a_password" name="password" type="password" autocomplete="current-password" required></div>
+        <div class="field" id="a_userWrap"><label for="a_username">ชื่อผู้ใช้</label><input id="a_username" name="username" autocomplete="username" required></div>
+        <div class="field hidden" id="a_nameWrap"><label for="a_display">ชื่อที่แสดง (เช่น ชื่อเล่น / ชื่อ-สกุล)</label><input id="a_display" name="display_name" maxlength="60" autocomplete="name"></div>
+        <div class="field"><label for="a_password" id="a_passLabel">รหัสผ่าน</label><input id="a_password" name="password" type="password" autocomplete="current-password" required></div>
         <div class="setup-only hidden">
           <div class="field"><label for="a_password2">ยืนยันรหัสผ่าน</label><input id="a_password2" name="password2" type="password" autocomplete="new-password"></div>
           <div class="field"><label for="a_pin">PIN สำหรับดูรหัสผ่านที่เก็บไว้ (ตัวเลข 4–8 หลัก)</label><input id="a_pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></div>
@@ -45,6 +46,7 @@
     </div>
     <nav>
       <a href="#dashboard" data-view="dashboard"><span class="ico">📊</span> แดชบอร์ด</a>
+      <a href="#mytasks" data-view="mytasks"><span class="ico">🙋</span> งานของฉัน <b class="nav-count hidden" id="myCount"></b></a>
       <a href="#tasks" data-view="tasks"><span class="ico">🎯</span> งาน (Tasks)</a>
       <a href="#calendar" data-view="calendar"><span class="ico">📅</span> ปฏิทิน</a>
       <a href="#projects" data-view="projects"><span class="ico">📁</span> โครงการ</a>
@@ -82,7 +84,7 @@
         <div class="user-wrap">
           <button class="icon-btn user" id="userBtn" aria-label="บัญชีผู้ใช้">👤</button>
           <div class="dropdown small hidden" id="userPanel">
-            <div class="dropdown-head"><b id="userName">-</b></div>
+            <div class="dropdown-head"><b id="userName">-</b><span class="role-chip" id="userRole"></span></div>
             <a class="menu-item" href="#settings">⚙️ ตั้งค่า &amp; สำรองข้อมูล</a>
             <button class="menu-item" id="logoutBtn">🚪 ออกจากระบบ</button>
           </div>

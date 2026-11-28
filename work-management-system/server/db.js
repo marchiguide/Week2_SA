@@ -88,9 +88,12 @@ CREATE INDEX IF NOT EXISTS idx_meetings_date ON meetings(meeting_date);
 `);
 
 // ---------- migrations for databases created by v1.0 ----------
+/** Adds a column when missing. Returns true when it was added (so callers can backfill). */
 function addColumn(table, column, ddl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  if (cols.includes(column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  return true;
 }
 for (const t of ['tasks', 'meetings', 'events']) {
   addColumn(t, 'recurrence', "TEXT DEFAULT ''");        // '' | daily | weekdays | weekly | monthly | yearly
@@ -116,4 +119,30 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
 CREATE INDEX IF NOT EXISTS idx_meetings_project ON meetings(project);
 `);
 
-module.exports = { db, DB_PATH };
+// v1.4 — multi-user accounts
+addColumn('users', 'display_name', "TEXT DEFAULT ''");
+// every account created before v1.4 was the single administrator
+if (addColumn('users', 'role', "TEXT DEFAULT 'member'")) db.exec("UPDATE users SET role = 'admin'"); // admin | member
+addColumn('users', 'active', 'INTEGER DEFAULT 1');
+addColumn('users', 'must_reset', 'INTEGER DEFAULT 0');   // 1 = must choose own password + PIN at next login
+db.exec("UPDATE users SET display_name = username WHERE display_name = '' OR display_name IS NULL");
+addColumn('tasks', 'assignee_user_id', 'INTEGER');       // NULL = free-text assignee (old data / people without an account)
+addColumn('tasks', 'created_by', 'INTEGER');
+addColumn('meetings', 'created_by', 'INTEGER');
+addColumn('events', 'created_by', 'INTEGER');
+addColumn('notes', 'owner_id', 'INTEGER');               // password notes are private to their owner
+addColumn('saved_views', 'user_id', 'INTEGER');          // NULL = shared with everyone
+addColumn('saved_views', 'builtin', 'INTEGER DEFAULT 0');
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee_user ON tasks(assignee_user_id);
+CREATE INDEX IF NOT EXISTS idx_views_user ON saved_views(user_id);
+`);
+
+/** Notes created before any owner existed (demo seed, v1.3 data, old backups) belong to the first admin. */
+function claimOrphans() {
+  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
+  if (admin) db.prepare('UPDATE notes SET owner_id = ? WHERE owner_id IS NULL').run(admin.id);
+}
+claimOrphans();
+
+module.exports = { db, DB_PATH, claimOrphans };

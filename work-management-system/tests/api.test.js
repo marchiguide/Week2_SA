@@ -10,19 +10,24 @@ const PASS = process.env.TEST_PASS || 'test-password-123';
 const PIN = process.env.TEST_PIN || '2468';
 let cookie = '';
 
-async function call(method, path, body, { auth = true, headers = {} } = {}) {
+async function request(jar, method, path, body, { auth = true, headers = {} } = {}) {
   const res = await fetch(BASE + path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(auth && cookie ? { Cookie: cookie } : {}), ...headers },
+    headers: { 'Content-Type': 'application/json', ...(auth && jar.cookie ? { Cookie: jar.cookie } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
   const set = res.headers.get('set-cookie');
-  if (set && auth) cookie = set.split(';')[0];
+  if (set && auth) jar.cookie = set.split(';')[0];
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   return { status: res.status, data, headers: res.headers };
 }
+// the admin session (global `cookie`, also used for raw fetches below)
+const adminJar = { get cookie() { return cookie; }, set cookie(v) { cookie = v; } };
+const call = (...args) => request(adminJar, ...args);
+/** a separate browser session (its own cookie) — used for the member account */
+function makeClient() { const jar = { cookie: '' }; return { jar, call: (...args) => request(jar, ...args) }; }
 // local Bangkok-ish date helpers (tests only need relative days)
 const iso = (offsetDays, time = '10:00') => { const d = new Date(Date.now() + 7 * 3600e3 + offsetDays * 864e5); return d.toISOString().slice(0, 10) + 'T' + time; };
 
@@ -384,6 +389,194 @@ test('backup includes saved views', async () => {
   assert.equal((await call('POST', '/api/import/backup', { current_password: PASS, backup: b })).status, 200);
   assert.ok((await call('GET', '/api/views')).data.some((x) => x.name === 'TEST backup view'));
   await call('DELETE', `/api/views/${v.data.id}`);
+});
+
+// ---------------- v1.4 multi-user ----------------
+const MEMBER = { username: 'test.member', display_name: 'สมาชิกทดสอบ', password: 'temp-pass-123' };
+const MEMBER_PASS = 'member-pass-456';
+const MEMBER_PIN = '1357';
+const member = makeClient();
+let memberId;
+
+test('admin creates a member; the member must set their own password + PIN first', async () => {
+  // an old free-text task that should link to the account once it exists
+  const old = await call('POST', '/api/tasks', { title: 'TEST legacy assignee', assignee: MEMBER.display_name });
+  assert.equal(old.data.assignee_user_id, null);
+  const r = await call('POST', '/api/users', { ...MEMBER, role: 'member' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.role, 'member');
+  assert.equal(r.data.must_reset, true);
+  assert.ok(!('pass_hash' in r.data) && !('pin_hash' in r.data));
+  assert.equal(r.data.linked_tasks, 1);
+  memberId = r.data.id;
+  assert.equal((await call('GET', `/api/tasks/${old.data.id}`)).data.assignee_user_id, memberId, 'free-text task linked');
+  assert.equal((await call('POST', '/api/users', { ...MEMBER, display_name: 'อีกคน' })).status, 409, 'duplicate username');
+  assert.equal((await call('POST', '/api/users', { username: 'x.other', display_name: MEMBER.display_name, password: 'temp-pass-123' })).status, 409, 'duplicate display name');
+  assert.equal((await call('POST', '/api/users', { username: 'x.short', password: 'short' })).status, 400);
+  assert.equal((await call('POST', '/api/users', { username: 'x.role', password: 'temp-pass-123', role: 'owner' })).status, 400);
+  // first login: everything is blocked until the member chooses a password and a PIN
+  const l = await member.call('POST', '/api/auth/login', { username: MEMBER.username, password: MEMBER.password });
+  assert.equal(l.data.must_reset, true);
+  assert.equal((await member.call('GET', '/api/tasks')).status, 403);
+  assert.equal((await member.call('POST', '/api/auth/first-login', { new_password: MEMBER.password, new_pin: MEMBER_PIN })).status, 400, 'must differ from the temporary password');
+  assert.equal((await member.call('POST', '/api/auth/first-login', { new_password: MEMBER_PASS, new_pin: '12' })).status, 400);
+  assert.equal((await member.call('POST', '/api/auth/first-login', { new_password: MEMBER_PASS, new_pin: MEMBER_PIN })).status, 200);
+  const st = (await member.call('GET', '/api/auth/status')).data;
+  assert.equal(st.user.role, 'member');
+  assert.equal(st.user.display_name, MEMBER.display_name);
+  assert.equal(st.must_reset, false);
+  assert.equal((await member.call('GET', '/api/tasks')).status, 200);
+  await call('DELETE', `/api/tasks/${old.data.id}`);
+});
+
+test('members cannot manage users, back up or restore', async () => {
+  assert.equal((await member.call('POST', '/api/users', { username: 'x.y', password: 'temp-pass-123' })).status, 403);
+  assert.equal((await member.call('PATCH', `/api/users/${memberId}`, { role: 'admin' })).status, 403);
+  assert.equal((await member.call('GET', '/api/export/backup')).status, 403);
+  assert.equal((await member.call('POST', '/api/import/backup', { current_password: MEMBER_PASS, backup: {} })).status, 403);
+  const users = (await member.call('GET', '/api/users')).data;
+  assert.ok(users.some((u) => u.id === memberId), 'everyone can list names for the assignee picker');
+  assert.ok(users.every((u) => !('pass_hash' in u) && !('pin_hash' in u)));
+});
+
+test('assignee links to accounts; assignee=me, dashboard scope=me and the member bell', async () => {
+  const linked = await call('POST', '/api/tasks', { title: 'TEST for member', assignee: MEMBER.username, due_date: iso(-1) });
+  assert.equal(linked.data.assignee_user_id, memberId, 'matched by username');
+  assert.equal(linked.data.assignee, MEMBER.display_name, 'normalised to the display name');
+  const byId = await call('POST', '/api/tasks', { title: 'TEST by id', assignee_user_id: memberId });
+  assert.equal(byId.data.assignee, MEMBER.display_name);
+  const free = await call('POST', '/api/tasks', { title: 'TEST free text', assignee: 'คนนอกระบบ' });
+  assert.equal(free.data.assignee_user_id, null);
+  assert.equal(free.data.assignee, 'คนนอกระบบ', 'free text still works');
+  const teamLate = await call('POST', '/api/tasks', { title: 'TEST team late', due_date: iso(-2) });
+  assert.equal((await call('POST', '/api/tasks', { title: 'x', assignee_user_id: 99999 })).status, 400);
+  const mine = (await member.call('GET', '/api/tasks?assignee=me')).data.map((t) => t.id);
+  assert.deepEqual(mine.sort(), [linked.data.id, byId.data.id].sort());
+  assert.ok(!(await call('GET', '/api/tasks?assignee=me')).data.some((t) => t.id === linked.data.id), '"me" is whoever is logged in');
+  const dm = (await member.call('GET', '/api/dashboard?scope=me')).data;
+  assert.equal(dm.scope, 'me');
+  assert.equal(dm.totals.tasks, 2);
+  assert.equal(dm.totals.overdue, 1);
+  assert.ok(dm.team_tasks >= 4);
+  assert.ok((await member.call('GET', '/api/dashboard')).data.totals.tasks >= 4, 'default scope = whole team');
+  assert.equal((await member.call('GET', '/api/dashboard?scope=x')).status, 400);
+  const bell = (await member.call('GET', '/api/notifications')).data.items;
+  assert.ok(bell.some((i) => i.kind === 'task' && i.id === linked.data.id), 'own overdue task rings');
+  assert.ok(!bell.some((i) => i.kind === 'task' && i.id === teamLate.data.id), 'other people\'s tasks do not');
+  assert.ok((await call('GET', '/api/notifications')).data.items.some((i) => i.id === teamLate.data.id), 'admin still sees all');
+  const un = await call('PATCH', `/api/tasks/${byId.data.id}`, { assignee: 'คนนอกระบบ' });
+  assert.equal(un.data.assignee_user_id, null, 'changing to free text unlinks');
+  for (const t of [linked, byId, free, teamLate]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('member permissions: progress on assigned tasks, full control of own tasks, read-only otherwise', async () => {
+  const assigned = await call('POST', '/api/tasks', { title: 'TEST assigned', assignee: MEMBER.display_name, checklist: [{ text: 'a' }, { text: 'b' }] });
+  const adminOnly = await call('POST', '/api/tasks', { title: 'TEST admin own' });
+  const p = await member.call('PATCH', `/api/tasks/${assigned.data.id}`, { status: 'in_progress', checklist: [{ text: 'a', done: true }, { text: 'b' }] });
+  assert.equal(p.status, 200);
+  assert.equal(p.data.status, 'in_progress');
+  assert.equal(p.data.progress, 50);
+  assert.equal((await member.call('PATCH', `/api/tasks/${assigned.data.id}`, { blocked: true, blocked_reason: 'รออนุมัติ' })).status, 200);
+  assert.equal((await member.call('POST', '/api/notifications/snooze', { kind: 'task', id: assigned.data.id, preset: '1h' })).status, 200);
+  assert.equal((await member.call('PATCH', `/api/tasks/${assigned.data.id}`, { title: 'hijack' })).status, 403);
+  assert.equal((await member.call('PATCH', `/api/tasks/${assigned.data.id}`, { status: 'done', due_date: iso(9) })).status, 403, 'mixing in a protected field is refused');
+  assert.equal((await member.call('DELETE', `/api/tasks/${assigned.data.id}`)).status, 403);
+  assert.equal((await call('GET', `/api/tasks/${assigned.data.id}`)).data.title, 'TEST assigned');
+  assert.equal((await member.call('PATCH', `/api/tasks/${adminOnly.data.id}`, { status: 'done' })).status, 403, 'not assigned → read only');
+  assert.equal((await member.call('POST', '/api/notifications/snooze', { kind: 'task', id: adminOnly.data.id, preset: '1h' })).status, 403);
+  const own = await member.call('POST', '/api/tasks', { title: 'TEST member own', assignee: 'คนอื่น' });
+  assert.equal(own.data.created_by, memberId);
+  assert.equal((await member.call('PUT', `/api/tasks/${own.data.id}`, { title: 'TEST member own renamed', priority: 'high' })).data.title, 'TEST member own renamed');
+  assert.equal((await member.call('DELETE', `/api/tasks/${own.data.id}`)).status, 204);
+  assert.equal((await call('PATCH', `/api/tasks/${assigned.data.id}`, { title: 'TEST assigned renamed' })).status, 200, 'admin edits anything');
+  for (const t of [assigned, adminOnly]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('meetings: members edit shared minutes, delete only their own; @username links action items', async () => {
+  const m = await call('POST', '/api/meetings', { title: 'TEST admin meeting', meeting_date: iso(1).slice(0, 10) });
+  assert.equal((await member.call('PATCH', `/api/meetings/${m.data.id}`, { minutes: 'จดโดยสมาชิก' })).data.minutes, 'จดโดยสมาชิก');
+  assert.equal((await member.call('DELETE', `/api/meetings/${m.data.id}`)).status, 403);
+  const own = await member.call('POST', '/api/meetings', { title: 'TEST member meeting', meeting_date: iso(1).slice(0, 10), action_items: `- งานจากสมาชิก @${MEMBER.username}` });
+  const r = await member.call('POST', `/api/meetings/${own.data.id}/tasks`, {});
+  assert.equal(r.data.created[0].assignee_user_id, memberId);
+  assert.equal(r.data.created[0].created_by, memberId);
+  assert.equal((await member.call('DELETE', `/api/tasks/${r.data.created[0].id}`)).status, 204);
+  assert.equal((await member.call('DELETE', `/api/meetings/${own.data.id}`)).data.deleted, 1);
+  await call('DELETE', `/api/meetings/${m.data.id}`);
+});
+
+test('password vault is per user: private password notes, each user unlocks with their own PIN', async () => {
+  const secret = await member.call('POST', '/api/notes', { title: 'TEST member pw', category: 'password', secret: 'Member-Only-1' });
+  const kb = await member.call('POST', '/api/notes', { title: 'TEST member knowledge', category: 'knowledge', content: 'แชร์ทั้งทีม' });
+  assert.equal(secret.data.owner_id, memberId);
+  const adminList = (await call('GET', '/api/notes')).data.map((n) => n.id);
+  assert.ok(!adminList.includes(secret.data.id), 'admin does not see member passwords');
+  assert.ok(adminList.includes(kb.data.id), 'knowledge notes are shared');
+  assert.equal((await call('GET', `/api/notes/${secret.data.id}`)).status, 404);
+  await call('POST', '/api/auth/unlock', { pin: PIN });
+  assert.equal((await call('GET', `/api/notes/${secret.data.id}/secret`)).status, 404);
+  assert.equal((await call('DELETE', `/api/notes/${secret.data.id}`)).status, 404);
+  assert.equal((await member.call('GET', `/api/notes/${secret.data.id}/secret`)).status, 423);
+  assert.equal((await member.call('POST', '/api/auth/unlock', { pin: PIN })).status, 403, 'the admin PIN does not open the member vault');
+  assert.equal((await member.call('POST', '/api/auth/unlock', { pin: MEMBER_PIN })).status, 200);
+  assert.equal((await member.call('GET', `/api/notes/${secret.data.id}/secret`)).data.secret, 'Member-Only-1');
+  const adminPw = await call('POST', '/api/notes', { title: 'TEST admin pw', category: 'password', secret: 'Admin-Only-1' });
+  assert.ok(!(await member.call('GET', '/api/notes')).data.some((n) => n.id === adminPw.data.id));
+  assert.equal((await member.call('GET', `/api/notes/${adminPw.data.id}/secret`)).status, 404);
+  const adminKb = await call('POST', '/api/notes', { title: 'TEST admin kb', category: 'knowledge' });
+  assert.equal((await member.call('PUT', `/api/notes/${adminKb.data.id}`, { title: 'x' })).status, 403);
+  assert.equal((await call('DELETE', `/api/notes/${kb.data.id}`)).status, 204, 'admin moderates shared notes');
+  assert.equal((await member.call('DELETE', `/api/notes/${secret.data.id}`)).status, 204);
+  for (const n of [adminPw, adminKb]) await call('DELETE', `/api/notes/${n.data.id}`);
+  await call('POST', '/api/auth/lock');
+});
+
+test('saved views are per user; built-in "งานของฉันสัปดาห์นี้" uses assignee=me', async () => {
+  const t = await call('POST', '/api/tasks', { title: 'TEST view me', assignee: MEMBER.display_name, due_date: iso(0, '23:56') });
+  const builtin = (await member.call('GET', '/api/views')).data.find((v) => v.builtin);
+  assert.ok(builtin, 'exists on a fresh server');
+  assert.equal(builtin.name, 'งานของฉันสัปดาห์นี้');
+  assert.deepEqual(builtin.filter, { assignee: 'me', due: 'this_week' });
+  assert.equal(builtin.count, 1, 'counted for the member');
+  assert.equal((await call('GET', '/api/views')).data.find((v) => v.id === builtin.id).count, 0, 'counted separately for the admin');
+  assert.equal((await member.call('DELETE', `/api/views/${builtin.id}`)).status, 400);
+  assert.equal((await call('DELETE', `/api/views/${builtin.id}`)).status, 400);
+  const mv = await member.call('POST', '/api/views', { name: 'TEST member view', filter: { assignee: 'me' } });
+  assert.equal(mv.status, 201);
+  assert.equal(mv.data.mine, true);
+  assert.equal(mv.data.count, 1);
+  assert.ok(!(await call('GET', '/api/views')).data.some((v) => v.id === mv.data.id), 'personal views are private');
+  assert.equal((await call('DELETE', `/api/views/${mv.data.id}`)).status, 404);
+  assert.equal((await member.call('POST', '/api/views', { name: 'x', filter: { status: 'todo' }, shared: true })).status, 403);
+  const sv = await call('POST', '/api/views', { name: 'TEST shared view', filter: { status: 'review' }, shared: true });
+  assert.equal(sv.data.shared, true);
+  assert.ok((await member.call('GET', '/api/views')).data.some((v) => v.id === sv.data.id), 'shared views reach everyone');
+  assert.equal((await member.call('DELETE', `/api/views/${sv.data.id}`)).status, 403);
+  assert.equal((await member.call('DELETE', `/api/views/${mv.data.id}`)).status, 204);
+  assert.equal((await call('DELETE', `/api/views/${sv.data.id}`)).status, 204);
+  await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('rename / deactivate / reset a user; the last admin is protected', async () => {
+  const me = (await call('GET', '/api/auth/status')).data.user;
+  assert.equal(me.role, 'admin');
+  assert.equal((await call('PATCH', `/api/users/${me.id}`, { role: 'member' })).status, 400, 'last admin cannot step down');
+  assert.equal((await call('PATCH', `/api/users/${me.id}`, { active: false })).status, 400);
+  const t = await call('POST', '/api/tasks', { title: 'TEST rename', assignee_user_id: memberId });
+  const ren = await call('PATCH', `/api/users/${memberId}`, { display_name: 'สมาชิกชื่อใหม่' });
+  assert.equal(ren.data.display_name, 'สมาชิกชื่อใหม่');
+  assert.equal((await call('GET', `/api/tasks/${t.data.id}`)).data.assignee, 'สมาชิกชื่อใหม่', 'linked tasks follow the new name');
+  assert.equal((await call('PATCH', `/api/users/${memberId}`, { display_name: USER })).status, 409);
+  const off = await call('PATCH', `/api/users/${memberId}`, { active: false });
+  assert.equal(off.data.active, false);
+  assert.equal((await member.call('GET', '/api/tasks')).status, 401, 'sessions revoked');
+  assert.equal((await member.call('POST', '/api/auth/login', { username: MEMBER.username, password: MEMBER_PASS })).status, 403);
+  assert.equal((await call('PATCH', `/api/users/${memberId}`, { reset_password: 'short' })).status, 400);
+  await call('PATCH', `/api/users/${memberId}`, { active: true, reset_password: 'temp-again-789' });
+  const l = await member.call('POST', '/api/auth/login', { username: MEMBER.username, password: 'temp-again-789' });
+  assert.equal(l.status, 200);
+  assert.equal(l.data.must_reset, true, 'must choose a new password + PIN again');
+  await call('DELETE', `/api/tasks/${t.data.id}`);
 });
 
 // ---------------- misc ----------------

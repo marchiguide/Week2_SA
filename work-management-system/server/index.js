@@ -2,7 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { db } = require('./db');
+const { db, claimOrphans } = require('./db');
 const { encrypt, decrypt } = require('./crypto');
 const auth = require('./auth');
 const rec = require('./recurrence');
@@ -93,7 +93,8 @@ function taskOut(t, now = nowLocal()) {
 }
 function noteOut(n) {
   const { secret_enc, ...rest } = n;
-  return { ...rest, pinned: !!n.pinned, has_secret: !!secret_enc };
+  const owner = n.owner_id ? db.prepare('SELECT display_name FROM users WHERE id = ?').get(n.owner_id) : null;
+  return { ...rest, pinned: !!n.pinned, has_secret: !!secret_enc, owner_name: owner?.display_name || '' };
 }
 function eventOut(e) { return { ...e, all_day: !!e.all_day }; }
 
@@ -114,9 +115,46 @@ function getRow(table, id) {
   return row;
 }
 const SERIES_COLS = ['recurrence', 'recurrence_until', 'series_id', 'remind_minutes', 'snooze_until'];
+const setCreator = (table, id, userId) => { if (userId) db.prepare(`UPDATE ${table} SET created_by = ? WHERE id = ?`).run(userId, id); };
+
+// ---------- permissions (see README "สิทธิ์ผู้ใช้") ----------
+// admin  : everything
+// member : tasks they created → full edit/delete · tasks assigned to them → progress fields only · other tasks → read only
+//          meetings / events → create + edit any, delete only their own · password notes → private to the owner
+const isAdmin = auth.isAdmin;
+const forbid = (msg) => { throw new HttpError(403, msg); };
+/** 'full' | 'progress' | 'none' */
+function taskAccess(t, u) {
+  if (isAdmin(u) || (t.created_by && t.created_by === u.id)) return 'full';
+  if (t.assignee_user_id && t.assignee_user_id === u.id) return 'progress';
+  return 'none';
+}
+/** fields an assignee may change on a task someone else created */
+const PROGRESS_KEYS = ['status', 'progress', 'checklist', 'blocked', 'blocked_reason', 'snooze_until'];
+const canDeleteOwned = (row, u) => isAdmin(u) || (!!row.created_by && row.created_by === u.id);
+
+/** Resolve the assignee: an explicit user id, or text that matches a user's display name / username; anything else stays free text. */
+function assigneeFields(b, existing) {
+  if (b.assignee_user_id != null && b.assignee_user_id !== '') {
+    const u = db.prepare('SELECT id, display_name, active FROM users WHERE id = ?').get(Number(b.assignee_user_id));
+    if (!u || !u.active) throw new HttpError(400, 'ไม่พบผู้ใช้ที่จะมอบหมายงานให้');
+    return { assignee: u.display_name, assignee_user_id: u.id };
+  }
+  if (!Object.prototype.hasOwnProperty.call(b, 'assignee')) return { assignee: str(existing.assignee, 100), assignee_user_id: existing.assignee_user_id ?? null };
+  const text = str(b.assignee, 100);
+  if (!text) return { assignee: '', assignee_user_id: null };
+  if (existing.assignee_user_id && text === existing.assignee) return { assignee: text, assignee_user_id: existing.assignee_user_id };
+  const u = db.prepare('SELECT id, display_name FROM users WHERE active = 1 AND (lower(display_name) = lower(?) OR lower(username) = lower(?))').get(text, text);
+  return u ? { assignee: u.display_name, assignee_user_id: u.id } : { assignee: text, assignee_user_id: null };
+}
+/** Link old free-text tasks to a user whose display name / username matches exactly. */
+function linkFreeTextTasks(u) {
+  return Number(db.prepare('UPDATE tasks SET assignee_user_id = ?, assignee = ? WHERE assignee_user_id IS NULL AND assignee <> \'\' AND (lower(assignee) = lower(?) OR lower(assignee) = lower(?))')
+    .run(u.id, u.display_name, u.display_name, u.username).changes);
+}
 
 // ---------- tasks ----------
-const TASK_COLS = ['title', 'description', 'goal', 'category', 'priority', 'status', 'assignee', 'start_date', 'due_date', 'progress', 'meeting_id', 'completed_at',
+const TASK_COLS = ['title', 'description', 'goal', 'category', 'priority', 'status', 'assignee', 'assignee_user_id', 'start_date', 'due_date', 'progress', 'meeting_id', 'completed_at',
   'project', 'checklist', 'blocked', 'blocked_reason', ...SERIES_COLS];
 function checklistField(v) {
   const list = Array.isArray(v) ? v : parseChecklist(v);
@@ -141,7 +179,7 @@ function taskFromBody(b, existing = {}) {
     category: str(merged.category, 60) || 'งานทั่วไป',
     priority: pick(merged.priority, ENUMS.priority, 'medium'),
     status,
-    assignee: str(merged.assignee, 100),
+    ...assigneeFields(b, existing),
     start_date: dateField(merged.start_date, DATE_RE, 'start_date'),
     due_date: dateField(merged.due_date, DATETIME_RE, 'due_date'),
     progress,
@@ -173,15 +211,20 @@ function spawnNextTask(t) {
     checklist: JSON.stringify(parseChecklist(t.checklist).map((c) => ({ ...c, done: false }))),
     due_date: nextDue, start_date: t.start_date ? rec.shiftDays(t.start_date, shift) : '',
   });
+  setCreator('tasks', id, t.created_by);
   return taskOut(getRow('tasks', id));
 }
-function listTasks(q) {
+/** q.assignee = 'me' → tasks linked to `user` (the logged-in account). */
+function listTasks(q, user) {
   const where = [];
   const params = [];
   if (q.status) { where.push('status = ?'); params.push(q.status); }
   if (q.priority) { where.push('priority = ?'); params.push(q.priority); }
   if (q.search) { where.push('(title LIKE ? OR description LIKE ? OR assignee LIKE ? OR project LIKE ?)'); params.push(...Array(4).fill(`%${q.search}%`)); }
-  if (q.assignee) { where.push('assignee = ?'); params.push(q.assignee); }
+  if (q.assignee === 'me') {
+    if (!user) throw new HttpError(400, 'ตัวกรอง "งานของฉัน" ต้องเข้าสู่ระบบ');
+    where.push('assignee_user_id = ?'); params.push(user.id);
+  } else if (q.assignee) { where.push('assignee = ?'); params.push(q.assignee); }
   if (q.project) { where.push('project = ?'); params.push(q.project); }
   if (q.blocked === '1') where.push("blocked = 1 AND status <> 'done'");
   if (q.meeting_id) { where.push('meeting_id = ?'); params.push(Number(q.meeting_id)); }
@@ -254,7 +297,16 @@ function parseActionItems(text) {
 }
 
 // ---------- notes ----------
-const NOTE_COLS = ['title', 'category', 'content', 'username', 'secret_enc', 'url', 'tags', 'pinned'];
+// Password notes are a per-user vault: only the owner sees them (not even an admin), unlocked with the owner's own PIN.
+// Other categories (general / knowledge / idea) are shared team knowledge; the owner or an admin may edit/delete them.
+const NOTE_VISIBLE = "(category <> 'password' OR owner_id = ?)";
+function getNote(id, user) {
+  const n = db.prepare(`SELECT * FROM notes WHERE id = ? AND ${NOTE_VISIBLE}`).get(id, user.id);
+  if (!n) throw new HttpError(404, 'ไม่พบข้อมูล');
+  return n;
+}
+const canEditNote = (n, u) => n.owner_id === u.id || (isAdmin(u) && n.category !== 'password');
+const NOTE_COLS =['title', 'category', 'content', 'username', 'secret_enc', 'url', 'tags', 'pinned'];
 function noteFromBody(b, existing = {}) {
   const n = { ...existing, ...b };
   let secret_enc = existing.secret_enc || '';
@@ -298,12 +350,14 @@ function expandSeries(table, id) {
   db.exec('BEGIN');
   try {
     for (const ymd of dates) insert(table, cfg.cols, { ...first, ...cfg.blank, ...cfg.shift(first, rec.dayDiff(firstYmd, ymd)), series_id: id });
+    db.prepare(`UPDATE ${table} SET created_by = ? WHERE series_id = ?`).run(first.created_by ?? null, id);
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   return dates.length;
 }
-function createItem(table, cols, data) {
+function createItem(table, cols, data, userId = null) {
   const id = insert(table, cols, data);
+  setCreator(table, id, userId);
   const generated = data.recurrence ? expandSeries(table, id) : 0;
   return { id, generated };
 }
@@ -347,13 +401,15 @@ function calendar(from, to) {
 
 // ---------- notifications (respect each item's reminder lead time) ----------
 const leadText = (min) => (min >= 1440 && min % 1440 === 0 ? `${min / 1440} วัน` : min >= 60 && min % 60 === 0 ? `${min / 60} ชม.` : `${min} นาที`);
-function notifications() {
+// admins are reminded about every task; members only about tasks assigned to them or that they created
+function notifications(user) {
   const now = nowLocal();
   const today = now.slice(0, 10);
   const horizon = addDays(now, 31); // max reminder lead time is 30 days
   const list = [];
   let snoozed = 0;
-  for (const t of listTasks({})) {
+  const mine = (t) => isAdmin(user) || t.assignee_user_id === user.id || (t.created_by === user.id && !t.assignee_user_id);
+  for (const t of listTasks({}).filter(mine)) {
     if (t.status === 'done' || !t.due_date) continue;
     if (t.snoozed && (t.overdue || t.due_soon)) { snoozed++; continue; }
     if (t.overdue) list.push({ level: 'danger', kind: 'task', id: t.id, title: t.title, message: `งานเลยกำหนด (${t.due_date.replace('T', ' ')})`, at: t.due_date });
@@ -379,9 +435,12 @@ function notifications() {
 }
 
 // ---------- dashboard ----------
-function dashboard() {
+/** scope 'me' = only tasks assigned to the logged-in user; 'all' = the whole team */
+function dashboard(user, scope = 'all') {
   const now = nowLocal();
-  const tasks = listTasks({});
+  if (!['me', 'all'].includes(scope)) throw new HttpError(400, 'scope ต้องเป็น me หรือ all');
+  const allTasks = listTasks({});
+  const tasks = scope === 'me' ? allTasks.filter((t) => t.assignee_user_id === user.id) : allTasks;
   const by = (k) => tasks.reduce((acc, t) => ((acc[t[k]] = (acc[t[k]] || 0) + 1), acc), {});
   const done = tasks.filter((t) => t.status === 'done');
   // on-time rate only counts finished tasks that have both a due date and a completion time
@@ -396,13 +455,13 @@ function dashboard() {
   const dueTodayList = open.filter((t) => !t.overdue && t.due_date.slice(0, 10) === today);
   const noDueList = open.filter((t) => !t.due_date);
   return {
-    now,
+    now, scope, team_tasks: allTasks.length,
     totals: {
       tasks: tasks.length, done: done.length, overdue: tasks.filter((t) => t.overdue).length,
       due_soon: tasks.filter((t) => t.due_soon).length,
       blocked: tasks.filter((t) => t.status !== 'done' && t.blocked).length,
       meetings: db.prepare('SELECT COUNT(*) c FROM meetings WHERE meeting_date <= ?').get(now.slice(0, 10)).c,
-      notes: db.prepare('SELECT COUNT(*) c FROM notes').get().c,
+      notes: db.prepare(`SELECT COUNT(*) c FROM notes WHERE ${NOTE_VISIBLE}`).get(user.id).c,
       events_upcoming: db.prepare('SELECT COUNT(*) c FROM events WHERE start >= ? AND start <= ?').get(now.slice(0, 10), addDays(now, 30)).c,
     },
     completion_rate: tasks.length ? Math.round((done.length / tasks.length) * 100) : 0,
@@ -444,6 +503,8 @@ route('GET', '/api/auth/status', (req) => {
     setup_required: auth.userCount() === 0,
     authenticated: !!s,
     username: s?.user.username || null,
+    user: s ? auth.userOut(s.user) : null,
+    must_reset: !!s?.user.must_reset,
     vault_unlocked_until: s && s.session.vault_until > Date.now() ? s.session.vault_until : 0,
   };
 }, { public: true });
@@ -451,11 +512,83 @@ route('GET', '/api/auth/status', (req) => {
 route('POST', '/api/auth/setup', (req) => {
   if (auth.userCount() > 0) throw new HttpError(409, 'ตั้งค่าบัญชีผู้ดูแลไปแล้ว');
   const { username, password, pin } = req.body;
-  const err = auth.validateUsername(username) || auth.validatePassword(password) || auth.validatePin(pin);
+  const displayName = str(req.body.display_name, 60) || str(username, 50);
+  const err = auth.validateUsername(username) || auth.validateDisplayName(displayName) || auth.validatePassword(password) || auth.validatePin(pin);
   if (err) throw new HttpError(400, err);
-  const id = auth.createUser(username, password, pin, nowLocal());
+  const id = auth.createUser({ username, displayName, password, pin, role: 'admin' }, nowLocal());
+  claimOrphans();
+  linkFreeTextTasks(auth.getUser(id));
   return withCookie(auth.createSession(id), 201, { ok: true, username: username.trim() });
 }, { public: true });
+
+// an account created (or reset) by an admin must choose its own password + vault PIN before anything else
+route('POST', '/api/auth/first-login', (req) => {
+  const u = req.auth.user;
+  if (!u.must_reset) throw new HttpError(409, 'ตั้งรหัสผ่านไปแล้ว — เปลี่ยนรหัสได้ที่หน้าตั้งค่า');
+  const { new_password, new_pin } = req.body;
+  const err = auth.validatePassword(new_password) || auth.validatePin(new_pin);
+  if (err) throw new HttpError(400, err);
+  if (auth.verifySecret(new_password, u.pass_hash)) throw new HttpError(400, 'กรุณาตั้งรหัสผ่านใหม่ที่ไม่ซ้ำกับรหัสชั่วคราว');
+  db.prepare('UPDATE users SET pass_hash = ?, pin_hash = ?, must_reset = 0 WHERE id = ?').run(auth.hashSecret(new_password), auth.hashSecret(new_pin), u.id);
+  auth.killSessions(u.id, req.auth.session.token_hash);
+  return { ok: true };
+}, { allowReset: true });
+
+// ----- users (admin manages; everyone can list names for the assignee picker) -----
+function usersOut() {
+  const open = Object.fromEntries(db.prepare("SELECT assignee_user_id id, COUNT(*) c FROM tasks WHERE assignee_user_id IS NOT NULL AND status <> 'done' GROUP BY assignee_user_id").all().map((r) => [r.id, r.c]));
+  return db.prepare('SELECT * FROM users ORDER BY active DESC, role, display_name').all().map((u) => ({ ...auth.userOut(u), open_tasks: open[u.id] || 0 }));
+}
+const activeAdmins = (exceptId) => db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin' AND active = 1 AND id <> ?").get(exceptId).c;
+route('GET', '/api/users', () => usersOut());
+route('POST', '/api/users', (req) => {
+  const b = req.body;
+  const username = str(b.username, 50);
+  const displayName = str(b.display_name, 60) || username;
+  const role = pick(b.role, auth.ROLES, 'member');
+  const err = auth.validateUsername(username) || auth.validateDisplayName(displayName) || auth.validatePassword(b.password);
+  if (err) throw new HttpError(400, err);
+  if (auth.nameTaken(username) || auth.nameTaken(displayName)) throw new HttpError(409, 'ชื่อผู้ใช้หรือชื่อที่แสดงซ้ำกับบัญชีอื่น');
+  // the admin only knows a temporary password: the user picks their own password + PIN at first login
+  const id = auth.createUser({ username, displayName, password: b.password, role, mustReset: true }, nowLocal());
+  const linked = linkFreeTextTasks(auth.getUser(id));
+  return [201, { ...auth.userOut(auth.getUser(id)), linked_tasks: linked }];
+}, { admin: true });
+route('PATCH', '/api/users/:id', (req) => {
+  const u = auth.getUser(req.params.id);
+  if (!u) throw new HttpError(404, 'ไม่พบผู้ใช้');
+  const b = req.body;
+  const me = req.auth.user;
+  const next = { display_name: u.display_name, role: u.role, active: u.active };
+  if (b.display_name !== undefined) {
+    const dn = str(b.display_name, 60);
+    const err = auth.validateDisplayName(dn);
+    if (err) throw new HttpError(400, err);
+    if (auth.nameTaken(dn, u.id)) throw new HttpError(409, 'ชื่อที่แสดงซ้ำกับบัญชีอื่น');
+    next.display_name = dn;
+  }
+  if (b.role !== undefined) next.role = pick(b.role, auth.ROLES, u.role);
+  if (b.active !== undefined) next.active = b.active ? 1 : 0;
+  if (u.id === me.id && !next.active) throw new HttpError(400, 'ปิดใช้งานบัญชีของตัวเองไม่ได้');
+  if (u.role === 'admin' && u.active && (next.role !== 'admin' || !next.active) && activeAdmins(u.id) === 0) {
+    throw new HttpError(400, 'ต้องมีผู้ดูแลระบบที่ใช้งานอยู่อย่างน้อย 1 คน');
+  }
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET display_name = ?, role = ?, active = ? WHERE id = ?').run(next.display_name, next.role, next.active, u.id);
+    // linked tasks show the current display name
+    if (next.display_name !== u.display_name) db.prepare('UPDATE tasks SET assignee = ? WHERE assignee_user_id = ?').run(next.display_name, u.id);
+    if (b.reset_password !== undefined) {
+      const err = auth.validatePassword(b.reset_password);
+      if (err) throw new HttpError(400, err);
+      // new temporary password; the user must choose a new password and PIN at next login
+      db.prepare("UPDATE users SET pass_hash = ?, pin_hash = '', must_reset = 1 WHERE id = ?").run(auth.hashSecret(b.reset_password), u.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  if (!next.active || b.reset_password !== undefined) auth.killSessions(u.id, u.id === me.id ? req.auth.session.token_hash : '');
+  return usersOut().find((x) => x.id === u.id);
+}, { admin: true });
 
 route('POST', '/api/auth/login', (req) => {
   const key = 'login:' + ipOf(req);
@@ -466,7 +599,8 @@ route('POST', '/api/auth/login', (req) => {
   const ok = auth.verifySecret(req.body.password, user?.pass_hash || 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
   if (!user || !ok) { auth.recordFail(key); throw new HttpError(401, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
   auth.clearFails(key);
-  return withCookie(auth.createSession(user.id), 200, { ok: true, username: user.username });
+  if (!user.active) throw new HttpError(403, 'บัญชีนี้ถูกปิดใช้งาน — ติดต่อผู้ดูแลระบบ');
+  return withCookie(auth.createSession(user.id), 200, { ok: true, username: user.username, must_reset: !!user.must_reset });
 }, { public: true });
 
 route('POST', '/api/auth/logout', (req) => {
@@ -506,16 +640,26 @@ route('POST', '/api/auth/unlock', (req) => {
 route('POST', '/api/auth/lock', (req) => { auth.lockVault(req.auth.session.token_hash); return { ok: true }; });
 
 // ----- data -----
-route('GET', '/api/dashboard', () => dashboard());
-route('GET', '/api/notifications', () => notifications());
+route('GET', '/api/dashboard', (req) => dashboard(req.auth.user, req.query.scope || 'all'));
+route('GET', '/api/notifications', (req) => notifications(req.auth.user));
 route('GET', '/api/calendar', (req) => calendar(req.query.from, req.query.to));
 
 // tasks
-route('GET', '/api/tasks', (req) => listTasks(req.query));
+route('GET', '/api/tasks', (req) => listTasks(req.query, req.auth.user));
 route('GET', '/api/tasks/:id', (req) => taskOut(getRow('tasks', req.params.id)));
-route('POST', '/api/tasks', (req) => [201, taskOut(getRow('tasks', insert('tasks', TASK_COLS, taskFromBody(req.body))))]);
+route('POST', '/api/tasks', (req) => {
+  const id = insert('tasks', TASK_COLS, taskFromBody(req.body));
+  setCreator('tasks', id, req.auth.user.id);
+  return [201, taskOut(getRow('tasks', id))];
+});
 const saveTask = (req) => {
   const ex = getRow('tasks', req.params.id);
+  const access = taskAccess(ex, req.auth.user);
+  if (access === 'none') forbid('แก้ไขได้เฉพาะงานที่คุณสร้างหรือได้รับมอบหมาย');
+  if (access === 'progress') {
+    const extra = Object.keys(req.body).filter((k) => !PROGRESS_KEYS.includes(k));
+    if (extra.length) forbid('งานที่ได้รับมอบหมาย: คุณปรับได้เฉพาะสถานะ ความคืบหน้า เช็กลิสต์ และสถานะติดขัด');
+  }
   const data = taskFromBody(req.body, ex);
   update('tasks', TASK_COLS, ex.id, data);
   const next = ex.status !== 'done' && data.status === 'done' ? spawnNextTask({ ...ex, ...data, id: ex.id }) : null;
@@ -523,17 +667,25 @@ const saveTask = (req) => {
 };
 route('PUT', '/api/tasks/:id', saveTask);
 route('PATCH', '/api/tasks/:id', saveTask);
-route('DELETE', '/api/tasks/:id', (req) => { getRow('tasks', req.params.id); db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id); return [204, null]; });
+route('DELETE', '/api/tasks/:id', (req) => {
+  const t = getRow('tasks', req.params.id);
+  if (taskAccess(t, req.auth.user) !== 'full') forbid('ลบได้เฉพาะงานที่คุณสร้าง (หรือผู้ดูแลระบบ)');
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
+  return [204, null];
+});
 
-// meetings & events (support recurring series)
+// meetings & events (support recurring series) — anyone may create/edit (shared minutes); delete = creator or admin
 function seriesCrud(base, table, cols, fromBody, out, list) {
   route('GET', base, (req) => list(req.query));
   route('GET', `${base}/:id`, (req) => out(getRow(table, req.params.id)));
-  route('POST', base, (req) => { const { id, generated } = createItem(table, cols, fromBody(req.body)); return [201, { ...out(getRow(table, id)), generated }]; });
+  route('POST', base, (req) => { const { id, generated } = createItem(table, cols, fromBody(req.body), req.auth.user.id); return [201, { ...out(getRow(table, id)), generated }]; });
   const save = (req) => { const ex = getRow(table, req.params.id); const generated = updateItem(table, cols, ex, fromBody(req.body, ex)); return { ...out(getRow(table, ex.id)), generated }; };
   route('PUT', `${base}/:id`, save);
   route('PATCH', `${base}/:id`, save);
-  route('DELETE', `${base}/:id`, (req) => { const n = deleteItem(table, req.params.id, req.query.scope); return { deleted: n }; });
+  route('DELETE', `${base}/:id`, (req) => {
+    if (!canDeleteOwned(getRow(table, req.params.id), req.auth.user)) forbid('ลบได้เฉพาะรายการที่คุณสร้าง (หรือผู้ดูแลระบบ)');
+    return { deleted: deleteItem(table, req.params.id, req.query.scope) };
+  });
 }
 seriesCrud('/api/meetings', 'meetings', MEETING_COLS, meetingFromBody, meetingOut,
   (q) => db.prepare(`SELECT * FROM meetings ${q.search ? 'WHERE title LIKE ? OR minutes LIKE ? OR agenda LIKE ?' : ''} ORDER BY meeting_date DESC, start_time DESC`)
@@ -543,21 +695,35 @@ seriesCrud('/api/events', 'events', EVENT_COLS, eventFromBody, eventOut,
 
 // notes
 route('GET', '/api/notes', (req) => {
-  const q = req.query; const where = []; const p = [];
+  const q = req.query; const where = [NOTE_VISIBLE]; const p = [req.auth.user.id];
   if (q.category) { where.push('category = ?'); p.push(q.category); }
   if (q.search) { where.push('(title LIKE ? OR content LIKE ? OR tags LIKE ?)'); p.push(...Array(3).fill(`%${q.search}%`)); }
-  return db.prepare(`SELECT * FROM notes ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC`).all(...p).map(noteOut);
+  return db.prepare(`SELECT * FROM notes WHERE ${where.join(' AND ')} ORDER BY pinned DESC, updated_at DESC`).all(...p).map(noteOut);
 });
-route('GET', '/api/notes/:id', (req) => noteOut(getRow('notes', req.params.id)));
-route('POST', '/api/notes', (req) => [201, noteOut(getRow('notes', insert('notes', NOTE_COLS, noteFromBody(req.body))))]);
-const saveNote = (req) => { const ex = getRow('notes', req.params.id); update('notes', NOTE_COLS, ex.id, noteFromBody(req.body, ex)); return noteOut(getRow('notes', ex.id)); };
+route('GET', '/api/notes/:id', (req) => noteOut(getNote(req.params.id, req.auth.user)));
+route('POST', '/api/notes', (req) => {
+  const id = insert('notes', NOTE_COLS, noteFromBody(req.body));
+  db.prepare('UPDATE notes SET owner_id = ? WHERE id = ?').run(req.auth.user.id, id);
+  return [201, noteOut(getRow('notes', id))];
+});
+const saveNote = (req) => {
+  const ex = getNote(req.params.id, req.auth.user);
+  if (!canEditNote(ex, req.auth.user)) forbid('แก้ไขได้เฉพาะบันทึกของคุณ (หรือผู้ดูแลระบบ)');
+  update('notes', NOTE_COLS, ex.id, noteFromBody(req.body, ex));
+  return noteOut(getRow('notes', ex.id));
+};
 route('PUT', '/api/notes/:id', saveNote);
 route('PATCH', '/api/notes/:id', saveNote);
-route('DELETE', '/api/notes/:id', (req) => { getRow('notes', req.params.id); db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id); return [204, null]; });
-// reveal an encrypted secret — only while the vault is unlocked with the PIN
+route('DELETE', '/api/notes/:id', (req) => {
+  if (!canEditNote(getNote(req.params.id, req.auth.user), req.auth.user)) forbid('ลบได้เฉพาะบันทึกของคุณ (หรือผู้ดูแลระบบ)');
+  db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
+  return [204, null];
+});
+// reveal an encrypted secret — only the owner, and only while their vault is unlocked with their own PIN
 route('GET', '/api/notes/:id/secret', (req) => {
+  const n = getNote(req.params.id, req.auth.user);
+  if (n.owner_id !== req.auth.user.id) throw new HttpError(404, 'ไม่พบข้อมูล');
   if (!(req.auth.session.vault_until > Date.now())) throw new HttpError(423, 'กรุณาใส่ PIN เพื่อปลดล็อกการดูรหัสผ่าน');
-  const n = getRow('notes', req.params.id);
   return { secret: n.secret_enc ? decrypt(n.secret_enc) : '' };
 });
 
@@ -578,7 +744,13 @@ route('POST', '/api/meetings/:id/tasks', (req) => {
   const created = [];
   db.exec('BEGIN');
   try {
-    for (const t of rows) { if (existing.has(t.title)) continue; existing.add(t.title); created.push(taskOut(getRow('tasks', insert('tasks', TASK_COLS, t)))); }
+    for (const t of rows) {
+      if (existing.has(t.title)) continue;
+      existing.add(t.title);
+      const id = insert('tasks', TASK_COLS, t);
+      setCreator('tasks', id, req.auth.user.id);
+      created.push(taskOut(getRow('tasks', id)));
+    }
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   return [201, { created }];
@@ -589,7 +761,8 @@ route('POST', '/api/notifications/snooze', (req) => {
   const { kind, id, preset, until } = req.body;
   const table = { task: 'tasks', event: 'events', meeting: 'meetings' }[kind];
   if (!table) throw new HttpError(400, 'ประเภทรายการไม่ถูกต้อง');
-  getRow(table, Number(id));
+  const row = getRow(table, Number(id));
+  if (kind === 'task' && taskAccess(row, req.auth.user) === 'none') forbid('เลื่อนเตือนได้เฉพาะงานของคุณ');
   const now = nowLocal();
   let snoozeUntil;
   if (preset === '1h') snoozeUntil = addMinutes(now, 60);
@@ -602,20 +775,45 @@ route('POST', '/api/notifications/snooze', (req) => {
 });
 
 // ----- saved task views (one-click shortcuts) -----
+// Each view belongs to one user (user_id). user_id NULL = shared with everyone (created by an admin, or demo/v1.3 data).
+// Built-in views are shared and cannot be deleted; "assignee=me" is resolved for whoever opens the view.
 const VIEW_KEYS = ['status', 'priority', 'assignee', 'project', 'due', 'blocked', 'search'];
-function viewOut(v) { let filter = {}; try { filter = JSON.parse(v.filter); } catch {} return { ...v, filter, count: listTasks(filter).length }; }
-route('GET', '/api/views', () => db.prepare('SELECT * FROM saved_views ORDER BY id').all().map(viewOut));
+const BUILTIN_VIEWS = [{ name: 'งานของฉันสัปดาห์นี้', filter: { assignee: 'me', due: 'this_week' } }];
+function ensureBuiltinViews() {
+  for (const v of BUILTIN_VIEWS) {
+    if (db.prepare('SELECT 1 FROM saved_views WHERE builtin = 1 AND name = ?').get(v.name)) continue;
+    db.prepare('INSERT INTO saved_views (name, filter, created_at, user_id, builtin) VALUES (?, ?, ?, NULL, 1)').run(v.name, JSON.stringify(v.filter), nowLocal());
+  }
+}
+function viewOut(v, user) {
+  let filter = {}; try { filter = JSON.parse(v.filter); } catch {}
+  return { id: v.id, name: v.name, filter, created_at: v.created_at, builtin: !!v.builtin, shared: v.user_id == null, mine: v.user_id === user.id, count: listTasks(filter, user).length };
+}
+route('GET', '/api/views', (req) => db.prepare('SELECT * FROM saved_views WHERE user_id IS NULL OR user_id = ? ORDER BY builtin DESC, (user_id IS NULL) DESC, id')
+  .all(req.auth.user.id).map((v) => viewOut(v, req.auth.user)));
 route('POST', '/api/views', (req) => {
+  const user = req.auth.user;
   const name = str(req.body.name, 60);
   if (!name) throw new HttpError(400, 'กรุณาตั้งชื่อมุมมอง');
   const filter = Object.fromEntries(Object.entries(req.body.filter || {}).filter(([k, v]) => VIEW_KEYS.includes(k) && v !== '' && v != null).map(([k, v]) => [k, String(v).slice(0, 100)]));
   if (!Object.keys(filter).length) throw new HttpError(400, 'เลือกตัวกรองอย่างน้อย 1 อย่างก่อนบันทึกมุมมอง');
-  listTasks(filter); // validates values
-  if (db.prepare('SELECT COUNT(*) c FROM saved_views').get().c >= 30) throw new HttpError(400, 'บันทึกมุมมองได้สูงสุด 30 รายการ');
-  const r = db.prepare('INSERT INTO saved_views (name, filter, created_at) VALUES (?, ?, ?)').run(name, JSON.stringify(filter), nowLocal());
-  return [201, viewOut(getRow('saved_views', Number(r.lastInsertRowid)))];
+  listTasks(filter, user); // validates values
+  const shared = !!req.body.shared;
+  if (shared && !isAdmin(user)) forbid('เฉพาะผู้ดูแลระบบที่แชร์มุมมองให้ทุกคนได้');
+  const owner = shared ? null : user.id;
+  if (db.prepare('SELECT COUNT(*) c FROM saved_views WHERE user_id IS ? AND builtin = 0').get(owner).c >= 30) throw new HttpError(400, 'บันทึกมุมมองได้สูงสุด 30 รายการ');
+  const r = db.prepare('INSERT INTO saved_views (name, filter, created_at, user_id, builtin) VALUES (?, ?, ?, ?, 0)').run(name, JSON.stringify(filter), nowLocal(), owner);
+  return [201, viewOut(getRow('saved_views', Number(r.lastInsertRowid)), user)];
 });
-route('DELETE', '/api/views/:id', (req) => { getRow('saved_views', req.params.id); db.prepare('DELETE FROM saved_views WHERE id = ?').run(req.params.id); return [204, null]; });
+route('DELETE', '/api/views/:id', (req) => {
+  const v = getRow('saved_views', req.params.id);
+  const user = req.auth.user;
+  if (v.user_id != null && v.user_id !== user.id) throw new HttpError(404, 'ไม่พบข้อมูล');
+  if (v.builtin) throw new HttpError(400, 'มุมมองมาตรฐานของระบบลบไม่ได้');
+  if (v.user_id == null && !isAdmin(user)) forbid('มุมมองที่แชร์ให้ทุกคน ลบได้เฉพาะผู้ดูแลระบบ');
+  db.prepare('DELETE FROM saved_views WHERE id = ?').run(req.params.id);
+  return [204, null];
+});
 
 // ----- people & projects -----
 route('GET', '/api/assignees', () => db.prepare("SELECT assignee AS name, COUNT(*) AS total, SUM(status <> 'done') AS open FROM tasks WHERE assignee <> '' GROUP BY assignee ORDER BY assignee").all());
@@ -692,14 +890,19 @@ route('GET', '/api/summary/weekly', (req) => {
 
 // ----- backup / export -----
 const stampName = () => nowLocal().replace(/[-:]/g, '').replace('T', '-');
+// backup / restore cover the whole team's data → admins only (user accounts are not part of the file)
 route('GET', '/api/export/backup', () => raw(200, JSON.stringify(exp.buildBackup(nowLocal()), null, 2), {
   'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="wms-backup-${stampName()}.json"`,
-}));
+}), { admin: true });
 route('POST', '/api/import/backup', (req) => {
   const { current_password, backup } = req.body;
   if (!auth.verifySecret(current_password, req.auth.user.pass_hash)) throw new HttpError(403, 'รหัสผ่านไม่ถูกต้อง');
-  try { return { ok: true, restored: exp.restoreBackup(backup) }; } catch (err) { throw new HttpError(400, err.message); }
-}, { bodyLimit: 25_000_000 });
+  let restored;
+  try { restored = exp.restoreBackup(backup); } catch (err) { throw new HttpError(400, err.message); }
+  claimOrphans();
+  ensureBuiltinViews();
+  return { ok: true, restored };
+}, { bodyLimit: 25_000_000, admin: true });
 route('GET', '/api/export/tasks.csv', () => raw(200, exp.tasksCsv(listTasks({})), {
   'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="wms-tasks-${stampName()}.csv"`,
 }));
@@ -748,6 +951,8 @@ const server = http.createServer(async (req, res) => {
     req.auth = auth.getSession(req);
     cookie = req.auth?.setCookie;
     if (!r.public && !req.auth) throw new HttpError(401, 'กรุณาเข้าสู่ระบบ');
+    if (!r.public && !r.allowReset && req.auth.user.must_reset) throw new HttpError(403, 'กรุณาตั้งรหัสผ่านและ PIN ของคุณก่อนใช้งาน');
+    if (r.admin && !isAdmin(req.auth.user)) throw new HttpError(403, 'เฉพาะผู้ดูแลระบบ');
     let body = {};
     if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
       // JSON-only writes: blocks cross-site HTML form posts (CSRF) in addition to SameSite=Strict
@@ -779,6 +984,9 @@ if (process.env.SEED_DEMO === 'true' && db.prepare('SELECT COUNT(*) c FROM tasks
   require('./seed').seed({ addView: (name, filter) => db.prepare('INSERT INTO saved_views (name, filter, created_at) VALUES (?, ?, ?)').run(name, JSON.stringify(filter), nowLocal()), insert, createItem, TASK_COLS, MEETING_COLS, NOTE_COLS, EVENT_COLS, taskFromBody, meetingFromBody, noteFromBody, eventFromBody, nowLocal, addDays });
   console.log('[wms] demo data seeded');
 }
+ensureBuiltinViews();
+// upgrade from v1.3: free-text assignees that exactly match an account become linked (same rule as when saving a task)
+for (const u of db.prepare('SELECT * FROM users WHERE active = 1').all()) linkFreeTextTasks(u);
 
 server.listen(PORT, () => console.log(`[wms] Work Management System running on http://localhost:${PORT} (TZ ${TZ})`));
 module.exports = { server };

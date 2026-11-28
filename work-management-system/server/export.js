@@ -2,7 +2,7 @@
 const { db } = require('./db');
 
 const DATA_TABLES = ['meetings', 'tasks', 'notes', 'events', 'saved_views']; // order matters for FK (tasks -> meetings)
-const BACKUP_VERSION = 2;
+const BACKUP_VERSION = 3; // v3 (1.4): user links — tasks.assignee_user_id/created_by, notes.owner_id, saved_views.user_id
 
 const columnsOf = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
 
@@ -43,6 +43,15 @@ function restoreBackup(backup) {
       }
       counts[t] = rows.length;
     }
+    // accounts are not part of the backup: drop links to users that do not exist on this server
+    // (tasks keep the assignee name as free text; ownerless notes go to the first admin afterwards)
+    const noUser = (col) => `${col} IS NOT NULL AND ${col} NOT IN (SELECT id FROM users)`;
+    db.exec(`UPDATE tasks SET assignee_user_id = NULL WHERE ${noUser('assignee_user_id')};
+      UPDATE tasks SET created_by = NULL WHERE ${noUser('created_by')};
+      UPDATE meetings SET created_by = NULL WHERE ${noUser('created_by')};
+      UPDATE events SET created_by = NULL WHERE ${noUser('created_by')};
+      UPDATE notes SET owner_id = NULL WHERE ${noUser('owner_id')};
+      DELETE FROM saved_views WHERE ${noUser('user_id')};`);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
