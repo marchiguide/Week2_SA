@@ -68,9 +68,35 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  pass_hash TEXT NOT NULL,              -- scrypt$salt$hash
+  pin_hash TEXT NOT NULL,               -- scrypt$salt$hash (unlocks stored passwords)
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,          -- sha256 of the cookie token
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,          -- epoch ms (sliding idle timeout)
+  vault_until INTEGER DEFAULT 0,        -- epoch ms until which secrets can be revealed
+  created_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
 CREATE INDEX IF NOT EXISTS idx_meetings_date ON meetings(meeting_date);
 `);
+
+// ---------- migrations for databases created by v1.0 ----------
+function addColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+for (const t of ['tasks', 'meetings', 'events']) {
+  addColumn(t, 'recurrence', "TEXT DEFAULT ''");        // '' | daily | weekdays | weekly | monthly | yearly
+  addColumn(t, 'recurrence_until', "TEXT DEFAULT ''");  // YYYY-MM-DD
+  addColumn(t, 'series_id', 'INTEGER');                 // id of the first item in a recurring series
+  addColumn(t, 'remind_minutes', 'INTEGER');            // NULL = default, -1 = no reminder
+}
 
 module.exports = { db, DB_PATH };

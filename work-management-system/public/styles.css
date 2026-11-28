@@ -306,3 +306,81 @@ input[type=range] { accent-color: var(--green); }
   .cal-head { flex-wrap: wrap; }
   .cal-head h2 { min-width: 0; font-size: 18px; }
 }
+
+/* ===================== v1.1 additions ===================== */
+body.booting .sidebar, body.booting .main { visibility: hidden; }
+.btn.block { width: 100%; padding: 11px; margin-top: 6px; }
+
+/* auth screen */
+.auth-screen {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px;
+  background: radial-gradient(circle at 85% 10%, rgba(46,158,62,.55) 0, transparent 35%), linear-gradient(135deg, var(--navy) 0%, #0a225a 60%, var(--navy-2) 100%);
+}
+.auth-card { width: min(420px, 100%); background: #fff; border-radius: 20px; padding: 28px 28px 20px; box-shadow: 0 20px 60px rgba(0,0,0,.35); border-top: 6px solid var(--green); }
+.auth-brand { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; }
+.auth-brand .brand-title { color: var(--navy); }
+.auth-card h2 { margin: 0; color: var(--navy); }
+.auth-sub { margin: 4px 0 16px; color: var(--green); font-weight: 600; font-size: 14px; }
+.auth-card .field { margin-bottom: 12px; }
+.auth-card .form-error { margin: 0 0 10px; }
+.auth-card .hint { font-size: 12px; color: var(--muted); margin: -4px 0 12px; }
+.auth-foot { margin-top: 18px; text-align: center; font-size: 13px; color: var(--muted); }
+.auth-foot b { color: var(--green); } .auth-foot span { color: var(--orange); }
+
+/* user menu */
+.user-wrap { position: relative; }
+.dropdown.small { width: 230px; }
+.menu-item { display: block; width: 100%; text-align: left; padding: 11px 14px; border: none; background: none; cursor: pointer; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); }
+.menu-item:hover { background: var(--bg); }
+.vault { color: var(--orange); }
+
+/* pin dialog */
+.pin-dialog { width: min(380px, 94vw); }
+.pin-body { padding: 22px; text-align: center; }
+.pin-body input { font-size: 28px; letter-spacing: 10px; text-align: center; width: 200px; padding: 10px; border: 2px solid var(--line); border-radius: 12px; }
+.pin-body input:focus { outline: none; border-color: var(--green); }
+.pin-body .hint { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.pin-body .form-error { margin: 12px 0 0; }
+
+/* recurrence badge */
+.rec { display: inline-block; font-size: 12px; color: var(--navy-2); background: var(--blue-soft); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.field-row { display: contents; }
+.field .sub { font-weight: 400; color: var(--muted); }
+
+/* settings */
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; align-items: start; }
+.settings-grid .card p { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+.settings-grid .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.settings-grid .field { margin-bottom: 10px; }
+.settings-grid form .form-error { margin: 0 0 10px; }
+.danger-zone { border-color: #f4c7c7; }
+.danger-zone h3 { color: var(--red); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; font-weight: 600; }
+a.btn { text-decoration: none; display: inline-block; }
+
+/* print (meeting minutes) */
+.print-area { display: none; }
+@media print {
+  body.printing > *:not(.print-area) { display: none !important; }
+  body.printing { display: block; background: #fff; }
+  body.printing .print-area { display: block; padding: 0; color: #000; font-size: 13pt; }
+  .print-area h1 { color: var(--navy); font-size: 20pt; margin: 0 0 4px; }
+  .print-area .ph { border-bottom: 3px solid var(--green); padding-bottom: 10px; margin-bottom: 14px; }
+  .print-area .brandline { color: var(--orange); font-weight: 700; letter-spacing: 2px; font-size: 10pt; }
+  .print-area table { box-shadow: none; border-radius: 0; margin-bottom: 14px; }
+  .print-area th { background: #eef2fa !important; color: var(--navy); width: 22%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-area th, .print-area td { border: 1px solid #c9d2e3; vertical-align: top; }
+  .print-area h2 { font-size: 14pt; color: var(--navy); margin: 16px 0 6px; border-left: 5px solid var(--green); padding-left: 8px; }
+  .print-area .pre { white-space: pre-line; }
+  .print-area .sign { margin-top: 40px; display: flex; justify-content: space-around; text-align: center; }
+  .print-area .foot { margin-top: 24px; font-size: 9pt; color: #666; }
+}
+@media (max-width: 760px) {
+  .top-actions { gap: 2px; }
+  .qa-label { display: none; }
+  #quickAdd { padding: 8px 12px; margin-left: 4px; }
+  .page-head { min-width: 0; }
+  .page-head h1 { font-size: 20px; }
+  .icon-btn { padding: 5px; font-size: 19px; }
+}

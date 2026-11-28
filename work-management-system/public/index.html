@@ -7,7 +7,34 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body class="booting">
+  <!-- login / first-run setup -->
+  <div class="auth-screen hidden" id="authScreen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/favicon.svg" alt="" width="56" height="56" />
+        <div>
+          <div class="brand-title">WORK MANAGEMENT</div>
+          <div class="brand-sub">SYSTEM</div>
+        </div>
+      </div>
+      <h2 id="authTitle">เข้าสู่ระบบ</h2>
+      <p class="auth-sub" id="authSub">การบริหารงานอย่างมีประสิทธิภาพ</p>
+      <form id="authForm" novalidate>
+        <div class="field"><label for="a_username">ชื่อผู้ใช้</label><input id="a_username" name="username" autocomplete="username" required></div>
+        <div class="field"><label for="a_password">รหัสผ่าน</label><input id="a_password" name="password" type="password" autocomplete="current-password" required></div>
+        <div class="setup-only hidden">
+          <div class="field"><label for="a_password2">ยืนยันรหัสผ่าน</label><input id="a_password2" name="password2" type="password" autocomplete="new-password"></div>
+          <div class="field"><label for="a_pin">PIN สำหรับดูรหัสผ่านที่เก็บไว้ (ตัวเลข 4–8 หลัก)</label><input id="a_pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></div>
+          <p class="hint">PIN ใช้ปลดล็อกการดู/คัดลอกรหัสผ่านในหน้า "บันทึก / รหัสผ่าน" — แยกจากรหัสผ่านเข้าระบบ</p>
+        </div>
+        <div class="form-error hidden" id="authError"></div>
+        <button class="btn primary block" type="submit" id="authSubmit">เข้าสู่ระบบ</button>
+      </form>
+      <div class="auth-foot">พัฒนาคน · <b>พัฒนาองค์กร</b> · <span>สู่ความสำเร็จอย่างยั่งยืน</span></div>
+    </div>
+  </div>
+
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <img src="/favicon.svg" alt="" width="40" height="40" />
@@ -22,6 +49,7 @@
       <a href="#calendar" data-view="calendar"><span class="ico">📅</span> ปฏิทิน</a>
       <a href="#meetings" data-view="meetings"><span class="ico">👥</span> บันทึกการประชุม</a>
       <a href="#notes" data-view="notes"><span class="ico">📝</span> บันทึก / รหัสผ่าน</a>
+      <a href="#settings" data-view="settings"><span class="ico">⚙️</span> ตั้งค่า &amp; สำรองข้อมูล</a>
     </nav>
     <div class="sidebar-foot">
       <div class="slogan">พัฒนาคน<br><b>พัฒนาองค์กร</b><br><span>สู่ความสำเร็จอย่างยั่งยืน</span></div>
@@ -37,6 +65,7 @@
       </div>
       <div class="top-actions">
         <span class="clock" id="clock"></span>
+        <button class="icon-btn vault hidden" id="vaultBtn" title="รหัสผ่านถูกปลดล็อกอยู่ — คลิกเพื่อล็อก">🔓</button>
         <div class="bell-wrap">
           <button class="icon-btn bell" id="bellBtn" aria-label="การแจ้งเตือน">🔔<span class="badge hidden" id="bellBadge">0</span></button>
           <div class="dropdown hidden" id="notifPanel">
@@ -47,7 +76,15 @@
             <div id="notifList" class="notif-list"></div>
           </div>
         </div>
-        <button class="btn primary" id="quickAdd">＋ เพิ่มงาน</button>
+        <button class="btn primary" id="quickAdd" aria-label="เพิ่มงาน">＋<span class="qa-label"> เพิ่มงาน</span></button>
+        <div class="user-wrap">
+          <button class="icon-btn user" id="userBtn" aria-label="บัญชีผู้ใช้">👤</button>
+          <div class="dropdown small hidden" id="userPanel">
+            <div class="dropdown-head"><b id="userName">-</b></div>
+            <a class="menu-item" href="#settings">⚙️ ตั้งค่า &amp; สำรองข้อมูล</a>
+            <button class="menu-item" id="logoutBtn">🚪 ออกจากระบบ</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -64,6 +101,8 @@
       <div class="form-error hidden" id="formError"></div>
       <div class="modal-foot">
         <button type="button" class="btn danger ghost hidden" id="modalDelete">ลบ</button>
+        <button type="button" class="btn danger ghost hidden" id="modalDeleteSeries">ลบครั้งนี้และครั้งถัดไปทั้งหมด</button>
+        <button type="button" class="btn ghost hidden" id="modalPrint">🖨️ พิมพ์ / PDF</button>
         <span class="spacer"></span>
         <button type="button" class="btn ghost" data-close>ยกเลิก</button>
         <button type="submit" class="btn primary" id="modalSave">บันทึก</button>
@@ -71,6 +110,23 @@
     </form>
   </dialog>
 
+  <dialog id="pinModal" class="pin-dialog">
+    <form id="pinForm" novalidate>
+      <div class="modal-head"><h2>🔒 ใส่ PIN เพื่อดูรหัสผ่าน</h2></div>
+      <div class="pin-body">
+        <input id="pinInput" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="••••" aria-label="PIN">
+        <div class="hint" id="pinHint">ปลดล็อกได้ครั้งละ 5 นาที</div>
+        <div class="form-error hidden" id="pinError"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="pinCancel">ยกเลิก</button>
+        <button type="submit" class="btn primary">ปลดล็อก</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="printArea" class="print-area"></div>
   <div class="toasts" id="toasts"></div>
   <script src="/app.js"></script>
 </body>

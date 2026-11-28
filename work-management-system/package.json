@@ -1,6 +1,6 @@
 {
   "name": "work-management-system",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Work Management System — tasks, meeting minutes, notes/passwords, calendar and overdue alerts",
   "main": "server/index.js",
   "private": true,
