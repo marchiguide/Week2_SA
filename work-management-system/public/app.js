@@ -159,18 +159,33 @@ function maskAllSecrets() {
 // ---------- modal / forms ----------
 const modal = $('#modal');
 let modalHandlers = null;
-/** fields: [{name,label,type,options,full,hint,value,attrs}] */
-function openForm({ title, fields, onSave, onDelete, onDeleteSeries, onPrint, saveLabel = 'บันทึก', extra = '' }) {
+// suggestions for project / assignee inputs (refreshed on every view render)
+const lookups = { projects: [], assignees: [] };
+async function loadLookups() {
+  try {
+    const [p, a] = await Promise.all([api('/api/projects'), api('/api/assignees')]);
+    lookups.projects = p.map((x) => x.name);
+    lookups.assignees = a.map((x) => x.name);
+  } catch { /* ignore */ }
+}
+const datalists = () => `<datalist id="projList">${lookups.projects.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+  <datalist id="peopleList">${lookups.assignees.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>`;
+
+/** fields: [{name,label,type,options,full,hint,value,attrs}] · buttons: [{label, cls, onClick}] */
+function openForm({ title, fields, onSave, onDelete, onDeleteSeries, onPrint, saveLabel = 'บันทึก', extra = '', buttons = [] }) {
   $('#modalTitle').textContent = title;
-  $('#modalBody').innerHTML = fields.map(fieldHtml).join('') + extra;
+  $('#modalBody').innerHTML = fields.map(fieldHtml).join('') + extra + datalists();
   $('#formError').classList.add('hidden');
   $('#modalDelete').classList.toggle('hidden', !onDelete);
   $('#modalDeleteSeries').classList.toggle('hidden', !onDeleteSeries);
   $('#modalPrint').classList.toggle('hidden', !onPrint);
   $('#modalSave').textContent = saveLabel;
+  $('#modalExtra').innerHTML = buttons.map((b, i) => `<button type="button" class="btn ${b.cls || 'ghost'}" data-modal-btn="${i}">${b.label}</button>`).join('');
+  $$('[data-modal-btn]').forEach((el) => el.addEventListener('click', () => buttons[Number(el.dataset.modalBtn)].onClick()));
   modalHandlers = { onSave, onDelete, onDeleteSeries, onPrint, fields };
-  modal.showModal();
-  const first = $('#modalBody input, #modalBody textarea');
+  if (!modal.open) modal.showModal();
+  $('#modalBody').scrollTop = 0;
+  const first = $('#modalBody input:not([type=checkbox]), #modalBody textarea');
   if (first) first.focus();
 }
 function fieldHtml(f) {
@@ -179,14 +194,31 @@ function fieldHtml(f) {
   let input;
   if (f.type === 'select') input = `<select ${common}>${opts(f.options, v)}</select>`;
   else if (f.type === 'textarea') input = `<textarea ${common} rows="${f.rows || 3}">${esc(v)}</textarea>`;
-  else if (f.type === 'checkbox') return `<div class="field check ${f.full ? 'full' : ''}"><input type="checkbox" ${common} ${v ? 'checked' : ''}><label for="f_${f.name}">${f.label}</label></div>`;
+  else if (f.type === 'checkbox') return `<div class="field check ${f.full ? 'full' : ''}" id="wrap_${f.name}"><input type="checkbox" ${common} ${v ? 'checked' : ''}><label for="f_${f.name}">${f.label}</label></div>`;
   else if (f.type === 'range') input = `<input type="range" min="0" max="100" step="5" ${common} value="${esc(v)}"><span class="hint">${esc(v)}%</span>`;
+  else if (f.type === 'checklist') input = `<div class="checklist-editor" id="f_${f.name}">${(v || []).map(checklistRow).join('')}</div>
+      <div class="checklist-actions"><button type="button" class="btn sm ghost" data-act="addStep">＋ เพิ่มขั้นตอน</button><span class="hint" id="checklistSummary">${checklistSummary(v || [])}</span></div>`;
   else input = `<input type="${f.type || 'text'}" ${common} value="${esc(v)}">`;
   return `<div class="field ${f.full ? 'full' : ''}" id="wrap_${f.name}"><label for="f_${f.name}">${f.label}</label>${input}${f.hint ? `<span class="hint">${f.hint}</span>` : ''}</div>`;
 }
+const checklistRow = (c = {}) => `<div class="step"><input type="checkbox" class="step-done" ${c.done ? 'checked' : ''} aria-label="ทำขั้นนี้แล้ว">
+  <input type="text" class="step-text" value="${esc(c.text || '')}" placeholder="ขั้นตอน…" maxlength="200"><button type="button" class="chip-x" data-act="removeStep" aria-label="ลบขั้นนี้">✕</button></div>`;
+const checklistSummary = (list) => (list.length ? `เสร็จ ${list.filter((c) => c.done).length} จาก ${list.length} ขั้น · ความคืบหน้าคำนวณจากเช็กลิสต์` : 'แบ่งงานเป็นขั้นย่อย แล้วติ๊กเมื่อทำเสร็จ');
+const readChecklist = () => $$('#f_checklist .step').map((r) => ({ text: $('.step-text', r).value.trim(), done: $('.step-done', r).checked })).filter((c) => c.text);
+function updateChecklistUi() {
+  const list = readChecklist();
+  const s = $('#checklistSummary'); if (s) s.textContent = checklistSummary(list);
+  const range = $('#wrap_progress'); if (range) range.classList.toggle('hidden', list.length > 0);
+}
+ACTIONS.addStep = () => { $('#f_checklist').insertAdjacentHTML('beforeend', checklistRow()); $$('#f_checklist .step-text').at(-1).focus(); updateChecklistUi(); };
+ACTIONS.removeStep = (el) => { el.closest('.step').remove(); updateChecklistUi(); };
+document.addEventListener('change', (e) => { if (e.target.closest('#f_checklist')) updateChecklistUi(); if (e.target.id === 'f_blocked') $('#wrap_blocked_reason')?.classList.toggle('hidden', !e.target.checked); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.step-text')) { e.preventDefault(); ACTIONS.addStep(); } });
+
 function readForm() {
   const out = {};
   for (const f of modalHandlers.fields) {
+    if (f.type === 'checklist') { out[f.name] = readChecklist(); continue; }
     const el = $(`#f_${f.name}`);
     if (!el) continue;
     out[f.name] = f.type === 'checkbox' ? el.checked : f.type === 'range' ? Number(el.value) : el.value;
@@ -228,12 +260,15 @@ function recurrenceFields(item, defRemind, { isSeriesChild } = {}) {
 }
 const isRecurring = (x) => !!(x.recurrence || x.series_id);
 const recBadge = (x) => (isRecurring(x) ? `<span class="rec" title="เกิดซ้ำ">🔁 ${LABEL.recurrence[x.recurrence] || 'เกิดซ้ำ'}</span>` : '');
+const projChip = (p) => (p ? `<span class="proj-chip" data-act="openProject" data-arg="${dataAttr({ name: p })}" title="เปิดภาพรวมโครงการ">📁 ${esc(p)}</span>` : '');
 
 // ---------- entity forms ----------
-function taskForm(t = {}, preset = {}) {
+/** opts.duplicate: copy of an existing task — due date must be picked before saving */
+function taskForm(t = {}, preset = {}, { duplicate = false } = {}) {
   t = { priority: 'medium', status: 'todo', progress: 0, ...preset, ...t };
+  const checklist = t.checklist || [];
   openForm({
-    title: t.id ? 'แก้ไขงาน' : 'เพิ่มงานใหม่',
+    title: duplicate ? 'ทำสำเนางาน — เลือกวันส่งก่อนบันทึก' : t.id ? 'แก้ไขงาน' : 'เพิ่มงานใหม่',
     fields: [
       { name: 'title', label: 'ชื่องาน *', full: true, value: t.title, attrs: 'required maxlength="200"' },
       { name: 'goal', label: '🎯 เป้าหมาย / ผลลัพธ์ที่คาดหวัง (SMART)', full: true, value: t.goal, hint: 'เฉพาะเจาะจง · วัดผลได้ · ทำได้จริง · สอดคล้อง · มีกรอบเวลา' },
@@ -241,26 +276,108 @@ function taskForm(t = {}, preset = {}) {
       { name: 'priority', label: 'ความสำคัญ', type: 'select', options: LABEL.priority, value: t.priority },
       { name: 'status', label: 'สถานะ', type: 'select', options: LABEL.status, value: t.status },
       { name: 'start_date', label: 'วันที่เริ่ม', type: 'date', value: t.start_date },
-      { name: 'due_date', label: 'กำหนดเสร็จ (วันที่ + เวลา)', type: 'datetime-local', value: t.due_date && t.due_date.length === 10 ? t.due_date + 'T17:00' : t.due_date },
-      { name: 'assignee', label: 'ผู้รับผิดชอบ', value: t.assignee },
+      { name: 'due_date', label: duplicate ? 'กำหนดเสร็จ * (เลือกวันส่งของงานใหม่)' : 'กำหนดเสร็จ (วันที่ + เวลา)', type: 'datetime-local', value: t.due_date && t.due_date.length === 10 ? t.due_date + 'T17:00' : t.due_date, attrs: duplicate ? 'required' : '' },
+      { name: 'assignee', label: 'ผู้รับผิดชอบ', value: t.assignee, attrs: 'list="peopleList"' },
+      { name: 'project', label: '📁 โครงการ', value: t.project, attrs: 'list="projList" maxlength="80"', hint: 'พิมพ์ชื่อใหม่เพื่อสร้างโครงการ' },
       { name: 'category', label: 'หมวดหมู่', value: t.category || 'งานทั่วไป', attrs: 'list="catList"' },
+      { name: 'remind_minutes', label: '⏰ แจ้งเตือนล่วงหน้า', type: 'select', options: REMIND('2 วัน'), value: t.remind_minutes ?? '' },
       { name: 'recurrence', label: '🔁 เกิดซ้ำ', type: 'select', options: LABEL.recurrence, value: t.recurrence || '', hint: 'เมื่อทำเสร็จ ระบบสร้างงานรอบถัดไปให้อัตโนมัติ' },
       { name: 'recurrence_until', label: 'เกิดซ้ำถึงวันที่', type: 'date', value: t.recurrence_until || '', hint: 'เว้นว่าง = ไม่มีวันสิ้นสุด' },
-      { name: 'remind_minutes', label: '⏰ แจ้งเตือนล่วงหน้า', type: 'select', options: REMIND('2 วัน'), value: t.remind_minutes ?? '' },
-      { name: 'progress', label: 'ความคืบหน้า', type: 'range', value: t.progress },
+      { name: 'checklist', label: '☑️ เช็กลิสต์งานย่อย', type: 'checklist', full: true, value: checklist },
+      { name: 'progress', label: 'ความคืบหน้า', type: 'range', full: true, value: t.progress },
+      { name: 'blocked', label: '🚧 ติดขัด — ต้องการความช่วยเหลือ', type: 'checkbox', value: t.blocked },
+      { name: 'blocked_reason', label: 'เหตุผลที่ติดขัด *', value: t.blocked_reason, attrs: 'maxlength="300" placeholder="เช่น รอข้อมูลจากฝ่ายขาย"' },
     ],
     extra: `<datalist id="catList">${['งานทั่วไป', 'วางแผน', 'บริหารทีม', 'ติดตามผล', 'สื่อสาร/ประสานงาน', 'ปรับปรุงงาน', 'จัดการความรู้', 'พัฒนาบุคลากร', 'จากการประชุม'].map((c) => `<option value="${c}">`).join('')}</datalist>`,
+    buttons: t.id ? [{ label: '📄 ทำสำเนา', onClick: () => duplicateTask(t) }] : [],
     onSave: async (d) => {
+      if (duplicate && !d.due_date) throw new Error('กรุณาเลือกวันส่งของงานใหม่ก่อนบันทึก');
+      if (d.blocked && !d.blocked_reason.trim()) throw new Error('กรุณาระบุเหตุผลที่ติดขัด');
       const r = await api(t.id ? `/api/tasks/${t.id}` : '/api/tasks', { method: t.id ? 'PUT' : 'POST', body: d });
-      toast(t.id ? 'บันทึกงานแล้ว' : 'เพิ่มงานแล้ว');
+      toast(duplicate ? 'สร้างงานจากสำเนาแล้ว' : t.id ? 'บันทึกงานแล้ว' : 'เพิ่มงานแล้ว');
       if (r.next_task) toast(`🔁 สร้างงานรอบถัดไป: ${thDate(r.next_task.due_date)}`);
     },
     onDelete: t.id ? () => api(`/api/tasks/${t.id}`, { method: 'DELETE' }) : null,
   });
+  $('#wrap_blocked_reason').classList.toggle('hidden', !t.blocked);
+  $('#wrap_progress').classList.toggle('hidden', checklist.length > 0);
+  if (duplicate) $('#f_due_date').focus();
 }
+function duplicateTask(t) {
+  const copy = {
+    title: t.title, description: t.description, goal: t.goal, assignee: t.assignee, category: t.category, priority: t.priority,
+    project: t.project, remind_minutes: t.remind_minutes, checklist: (t.checklist || []).map((c) => ({ text: c.text, done: false })),
+  };
+  taskForm({}, copy, { duplicate: true });
+}
+
+// ---------- meeting action tracker: decisions → tasks with owner + due date, followed to done ----------
+const parseActions = (text) => (text || '').split('\n').map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean).map((line) => {
+  const [, title, who] = line.match(/^(.*?)(?:\s+@(\S+))?$/);
+  return { title: title.slice(0, 200), assignee: who || '' };
+});
+function renderActionTracker(m) {
+  const box = $('#actionTracker');
+  if (!box) return;
+  const linked = m.linked_tasks || [];
+  const byTitle = new Map(linked.map((t) => [t.title, t]));
+  const actions = parseActions($('#f_action_items')?.value ?? m.action_items);
+  const pending = actions.filter((a) => !byTitle.has(a.title));
+  const shownTitles = new Set(actions.map((a) => a.title));
+  const others = linked.filter((t) => !shownTitles.has(t.title));
+  const done = linked.filter((t) => t.status === 'done').length;
+  const taskRow = (t) => `<tr class="${t.overdue ? 'overdue' : ''}">
+      <td><b>${esc(t.title)}</b>${t.blocked ? `<div class="blocked-note">🚧 ${esc(t.blocked_reason)}</div>` : ''}</td>
+      <td>${esc(t.assignee || '-')}</td>
+      <td>${t.due_date ? thDate(t.due_date) : '<span class="hint">ไม่มีกำหนด</span>'} ${t.overdue ? '<span class="chip overdue">เลยกำหนด</span>' : ''}</td>
+      <td><span class="chip s-${t.status}">${LABEL.status[t.status]}</span><div class="bar mini"><i style="width:${t.progress}%"></i></div></td>
+      <td><button type="button" class="btn sm ghost" data-act="openLinkedTask" data-arg="${dataAttr({ id: t.id })}">เปิดงาน</button></td></tr>`;
+  box.innerHTML = `
+    <div class="tracker-head"><label>📌 ติดตามมติ / Action Items</label>
+      ${linked.length ? `<span class="tracker-progress">เสร็จ <b>${done}</b> จาก <b>${linked.length}</b> งาน</span><div class="bar tracker-bar"><i style="width:${Math.round((done / linked.length) * 100)}%"></i></div>` : ''}</div>
+    ${linked.length ? `<table class="tracker-table"><thead><tr><th>งาน</th><th>ผู้รับผิดชอบ</th><th>วันส่ง</th><th>สถานะ</th><th></th></tr></thead>
+      <tbody>${actions.filter((a) => byTitle.has(a.title)).map((a) => taskRow(byTitle.get(a.title))).join('')}${others.map(taskRow).join('')}</tbody></table>` : ''}
+    ${pending.length ? `<div class="pending-head">ยังไม่ได้สร้างเป็นงาน (${pending.length}) — เลือกรายการ กำหนดผู้รับผิดชอบและวันส่ง</div>
+      <div class="pending-list">${pending.map((a, i) => `
+        <div class="pending-row" data-i="${i}">
+          <label class="pending-pick"><input type="checkbox" class="pa-pick" checked> <span>${esc(a.title)}</span></label>
+          <input class="pa-title" type="hidden" value="${esc(a.title)}">
+          <input class="pa-assignee" list="peopleList" placeholder="ผู้รับผิดชอบ" value="${esc(a.assignee)}" aria-label="ผู้รับผิดชอบ: ${esc(a.title)}">
+          <input class="pa-due" type="datetime-local" aria-label="วันส่ง: ${esc(a.title)}">
+          <select class="pa-priority" aria-label="ความสำคัญ: ${esc(a.title)}">${opts(LABEL.priority, 'medium')}</select>
+        </div>`).join('')}</div>
+      <button type="button" class="btn green sm" data-act="createActionTasks">⚡ สร้างงานจากรายการที่เลือก</button>
+      ${m.id ? '' : '<span class="hint"> ระบบจะบันทึกการประชุมให้ก่อน แล้วจึงสร้างงาน</span>'}`
+    : actions.length ? '' : '<div class="hint">พิมพ์ Action Items ด้านบน (บรรทัดละ 1 งาน, ใส่ @ชื่อ เพื่อระบุผู้รับผิดชอบ) แล้วเลือกสร้างเป็นงานได้ที่นี่</div>'}`;
+}
+let currentMeeting = null;
+async function saveMeetingFromForm() {
+  const d = readForm();
+  const m = currentMeeting;
+  const r = await api(m.id ? `/api/meetings/${m.id}` : '/api/meetings', { method: m.id ? 'PUT' : 'POST', body: d });
+  currentMeeting = { ...m, ...r };
+  return r;
+}
+ACTIONS.createActionTasks = async () => {
+  const items = $$('#actionTracker .pending-row').filter((r) => $('.pa-pick', r).checked).map((r) => ({
+    title: $('.pa-title', r).value, assignee: $('.pa-assignee', r).value.trim(), due_date: $('.pa-due', r).value, priority: $('.pa-priority', r).value,
+  }));
+  if (!items.length) return toast('เลือกอย่างน้อย 1 รายการ', 'warning');
+  try {
+    const saved = await saveMeetingFromForm();
+    const r = await api(`/api/meetings/${saved.id}/tasks`, { method: 'POST', body: { items } });
+    toast(`สร้าง ${r.created.length} งานจากมติที่ประชุมแล้ว`);
+    meetingForm(await api(`/api/meetings/${saved.id}`)); // re-open with live statuses
+    refresh();
+  } catch (err) { $('#formError').textContent = err.message; $('#formError').classList.remove('hidden'); }
+};
+ACTIONS.openLinkedTask = async (el) => {
+  try { await saveMeetingFromForm(); } catch (err) { $('#formError').textContent = err.message; $('#formError').classList.remove('hidden'); return; }
+  openItem('task', argOf(el).id);
+};
 function meetingForm(m = {}, preset = {}) {
   m = { meeting_date: ymd(new Date()), ...preset, ...m };
-  const linked = (m.linked_tasks || []).map((t) => `<span class="chip s-${t.status}">${esc(t.title)}</span>`).join(' ');
+  currentMeeting = m;
   openForm({
     title: m.id ? 'บันทึกการประชุม' : 'สร้างบันทึกการประชุม',
     fields: [
@@ -271,40 +388,39 @@ function meetingForm(m = {}, preset = {}) {
       { name: 'end_time', label: 'เวลาสิ้นสุด', type: 'time', value: m.end_time },
       { name: 'chairperson', label: 'ประธาน', value: m.chairperson },
       { name: 'attendees', label: 'ผู้เข้าร่วม', value: m.attendees },
+      { name: 'project', label: '📁 โครงการ', value: m.project, attrs: 'list="projList" maxlength="80"', hint: 'งานที่สร้างจากการประชุมนี้จะอยู่ในโครงการเดียวกัน' },
       ...recurrenceFields(m, '1 วัน', { isSeriesChild: true }),
       { name: 'agenda', label: 'วาระการประชุม', type: 'textarea', full: true, value: m.agenda },
       { name: 'minutes', label: 'บันทึกรายละเอียดการประชุม', type: 'textarea', rows: 5, full: true, value: m.minutes },
       { name: 'decisions', label: 'มติที่ประชุม', type: 'textarea', full: true, value: m.decisions },
-      { name: 'action_items', label: 'สิ่งที่ต้องดำเนินการ (Action Items)', type: 'textarea', full: true, value: m.action_items, hint: 'บรรทัดละ 1 งาน · ใส่ @ชื่อ เพื่อระบุผู้รับผิดชอบ · กดปุ่มด้านล่างเพื่อแปลงเป็น Task' },
+      { name: 'action_items', label: 'สิ่งที่ต้องดำเนินการ (Action Items)', type: 'textarea', full: true, value: m.action_items, hint: 'บรรทัดละ 1 งาน · ใส่ @ชื่อ เพื่อระบุผู้รับผิดชอบ' },
     ],
-    extra: m.id ? `<div class="field full"><label>งานที่สร้างจากการประชุมนี้</label><div>${linked || '<span class="hint">ยังไม่มี</span>'}</div>
-      <div><button type="button" class="btn green sm" data-act="meetingToTasks" data-arg="${dataAttr({ id: m.id })}">⚡ แปลง Action Items เป็น Task</button></div></div>` : '',
-    onSave: async (d) => {
-      const r = await api(m.id ? `/api/meetings/${m.id}` : '/api/meetings', { method: m.id ? 'PUT' : 'POST', body: d });
+    extra: '<div class="field full action-tracker" id="actionTracker"></div>',
+    onSave: async () => {
+      const r = await saveMeetingFromForm();
       toast(r.generated ? `บันทึกแล้ว · สร้างการประชุมที่เกิดซ้ำอีก ${r.generated} ครั้ง` : 'บันทึกการประชุมแล้ว');
     },
     onDelete: m.id ? () => api(`/api/meetings/${m.id}`, { method: 'DELETE' }) : null,
     onDeleteSeries: m.series_id ? () => api(`/api/meetings/${m.id}?scope=future`, { method: 'DELETE' }) : null,
     onPrint: (d) => printMeeting({ ...m, ...d }),
   });
+  renderActionTracker(m);
+  let t;
+  $('#f_action_items').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => renderActionTracker(currentMeeting), 250); });
 }
-ACTIONS.meetingToTasks = async (el) => {
-  const { id } = argOf(el);
-  try {
-    await api(`/api/meetings/${id}`, { method: 'PUT', body: readForm() });
-    const r = await api(`/api/meetings/${id}/tasks`, { method: 'POST', body: {} });
-    toast(r.created.length ? `สร้าง ${r.created.length} งานจาก Action Items แล้ว` : 'ไม่มี Action Item ใหม่', r.created.length ? '' : 'warning');
-    modal.close(); refresh();
-  } catch (err) { toast(err.message, 'danger'); }
-};
 function printMeeting(m) {
   const row = (k, v) => `<tr><th>${k}</th><td class="pre">${esc(v || '-')}</td></tr>`;
   const section = (title, v) => (v ? `<h2>${title}</h2><div class="pre">${esc(v)}</div>` : '');
+  const linked = m.linked_tasks || [];
+  const actionTable = linked.length ? `<h2>การติดตามมติ (เสร็จ ${linked.filter((t) => t.status === 'done').length}/${linked.length})</h2>
+    <table class="print-actions"><tr><th>งาน</th><th>ผู้รับผิดชอบ</th><th>วันส่ง</th><th>สถานะ</th></tr>
+    ${linked.map((t) => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '-')}</td><td>${t.due_date ? thDate(t.due_date) : '-'}</td><td>${LABEL.status[t.status]}${t.overdue ? ' (เลยกำหนด)' : ''}</td></tr>`).join('')}</table>` : '';
   $('#printArea').innerHTML = `
     <div class="ph"><div class="brandline">WORK MANAGEMENT SYSTEM</div><h1>บันทึกการประชุม</h1><div>${esc(m.title)}</div></div>
     <table>${row('วันที่', thDate(m.meeting_date, false))}${row('เวลา', [m.start_time, m.end_time].filter(Boolean).join(' – ') + (m.start_time ? ' น.' : ''))}
-      ${row('สถานที่ / ช่องทาง', m.location)}${row('ประธาน', m.chairperson)}${row('ผู้เข้าร่วม', m.attendees)}</table>
+      ${row('สถานที่ / ช่องทาง', m.location)}${m.project ? row('โครงการ', m.project) : ''}${row('ประธาน', m.chairperson)}${row('ผู้เข้าร่วม', m.attendees)}</table>
     ${section('วาระการประชุม', m.agenda)}${section('รายละเอียดการประชุม', m.minutes)}${section('มติที่ประชุม', m.decisions)}${section('สิ่งที่ต้องดำเนินการ (Action Items)', m.action_items)}
+    ${actionTable}
     <div class="sign"><div>ลงชื่อ ................................<br>ผู้บันทึกการประชุม</div><div>ลงชื่อ ................................<br>ประธานในที่ประชุม</div></div>
     <div class="foot">พิมพ์เมื่อ ${thDate(ymd(new Date()) + 'T' + pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()))}</div>`;
   document.body.classList.add('printing');
@@ -382,11 +498,13 @@ const VIEWS = {
   dashboard: { title: 'แดชบอร์ด', sub: 'ภาพรวมการบริหารงานอย่างมีประสิทธิภาพ', render: renderDashboard },
   tasks: { title: 'งาน (Tasks)', sub: 'ตั้งเป้าชัด วางแผนเป็น · ติดตามผลได้', render: renderTasks },
   calendar: { title: 'ปฏิทิน', sub: 'กิจกรรม · การประชุม · กำหนดส่งงาน', render: renderCalendar },
-  meetings: { title: 'บันทึกการประชุม', sub: 'สื่อสารดี ประสานงานเยี่ยม', render: renderMeetings },
+  projects: { title: 'โครงการ', sub: 'โครงการนี้ไปถึงไหนแล้ว และต้องตามอะไรต่อ', render: renderProjects },
+  meetings: { title: 'บันทึกการประชุม', sub: 'สื่อสารดี ประสานงานเยี่ยม · ติดตามมติจนงานเสร็จ', render: renderMeetings },
   notes: { title: 'บันทึก / รหัสผ่าน', sub: 'จัดการความรู้ · เก็บข้อมูลสำคัญอย่างปลอดภัย', render: renderNotes },
   settings: { title: 'ตั้งค่า & สำรองข้อมูล', sub: 'บัญชีผู้ใช้ · ความปลอดภัย · ส่งออกข้อมูล', render: renderSettings },
 };
-const state = { view: 'dashboard', taskMode: localStorage.getItem('wms.taskMode') || 'board', taskFilter: {}, calMonth: null, calSelected: null, noteCat: '', search: '' };
+const state = { view: 'dashboard', taskMode: localStorage.getItem('wms.taskMode') || 'board', taskFilter: {}, calMonth: null, calSelected: null, noteCat: '', search: '', project: '', views: [] };
+const DUE_LABEL = { overdue: '⚠️ เลยกำหนด', soon: '⏰ ใกล้ครบกำหนด', today: '📌 ครบกำหนดวันนี้', this_week: '📅 สัปดาห์นี้', next_week: '🗓️ สัปดาห์หน้า', none: '🗂️ ยังไม่มีกำหนด' };
 
 async function renderDashboard(el) {
   const d = await api('/api/dashboard');
@@ -404,22 +522,25 @@ async function renderDashboard(el) {
       <div class="grid kpi dash-kpi">
         ${kpi('📋', 'c-navy', t.tasks, 'งานทั้งหมด', {})}
         ${kpi('✅', 'c-green', t.done, 'เสร็จแล้ว', { status: 'done' })}
-        ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', { overdue: '1' })}
-        ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', { due_soon: '1' })}
+        ${kpi('⚠️', 'c-red', t.overdue, 'งานเลยกำหนด', { due: 'overdue' })}
+        ${kpi('⏰', 'c-orange', t.due_soon, 'ใกล้ครบกำหนด', { due: 'soon' })}
       </div>
 
       <div class="card today-card dash-today">
-        <div class="today-head"><div class="section-bar">วันนี้</div><span class="today-date">${thDate(d.now.slice(0, 10), false)}</span></div>
+        <div class="today-head"><div class="section-bar">วันนี้</div><span class="today-date">${thDate(d.now.slice(0, 10), false)}</span>
+          <span class="spacer"></span>
+          ${t.blocked ? `<button class="blocked-pill" data-act="filterTasks" data-arg="${filterArg({ blocked: '1' })}">🚧 ติดขัด ${t.blocked} งาน</button>` : ''}
+          <button class="btn sm" data-act="weeklySummary">📋 สรุปรายสัปดาห์</button></div>
         <div class="today-grid">
           <div class="today-col danger">
             <h4>⚠️ เลยกำหนด <span class="count">${td.overdue_count}</span></h4>
             ${miniList(td.overdue, 'ไม่มีงานเลยกำหนด 🎉')}
-            ${seeAll(td.overdue_count, td.overdue.length, { overdue: '1' })}
+            ${seeAll(td.overdue_count, td.overdue.length, { due: 'overdue' })}
           </div>
           <div class="today-col warning">
             <h4>📌 ครบกำหนดวันนี้ <span class="count">${td.due_today_count}</span></h4>
             ${miniList(td.due_today, 'ไม่มีงานครบกำหนดวันนี้')}
-            ${seeAll(td.due_today_count, td.due_today.length, { due_today: '1' })}
+            ${seeAll(td.due_today_count, td.due_today.length, { due: 'today' })}
           </div>
           <div class="today-col info">
             <h4>👥 ประชุมถัดไป</h4>
@@ -432,7 +553,7 @@ async function renderDashboard(el) {
           <div class="today-col muted">
             <h4>🗂️ งานยังไม่มีกำหนด <span class="count">${td.no_due_count}</span></h4>
             ${miniList(td.no_due, 'ทุกงานมีวันกำหนดแล้ว')}
-            ${seeAll(td.no_due_count, td.no_due.length, { no_due: '1' })}
+            ${seeAll(td.no_due_count, td.no_due.length, { due: 'none' })}
           </div>
         </div>
       </div>
@@ -442,7 +563,7 @@ async function renderDashboard(el) {
           <div class="section-bar">งานที่ต้องติดตาม</div>
           ${d.upcoming.length ? `<ul class="num-list">${d.upcoming.map((x, i) => `
             <li data-open="task:${x.id}"><span class="num" style="${x.overdue ? 'background:var(--red)' : ''}">${i + 1}</span>
-              <div class="grow"><div class="t">${esc(x.title)}</div><div class="s">${thDate(x.due_date)} · ${esc(x.assignee || 'ไม่ระบุผู้รับผิดชอบ')} ${isRecurring(x) ? '· 🔁' : ''}</div></div>
+              <div class="grow"><div class="t">${x.blocked ? '🚧 ' : ''}${esc(x.title)}</div><div class="s">${thDate(x.due_date)} · ${esc(x.assignee || 'ไม่ระบุผู้รับผิดชอบ')} ${isRecurring(x) ? '· 🔁' : ''}${x.project ? ' · 📁 ' + esc(x.project) : ''}</div></div>
               ${dueChip(x)} ${prChip(x.priority)}</li>`).join('')}</ul>` : '<div class="empty">ไม่มีงานค้าง 🎉</div>'}
           ${d.upcoming_count > d.upcoming.length ? `<button class="link see-all" data-act="filterTasks" data-arg="${filterArg({})}">ดูงานทั้งหมด (${d.upcoming_count} งานที่มีกำหนด) →</button>` : ''}
         </div>
@@ -487,19 +608,31 @@ ACTIONS.filterTasks = (el) => {
 
 async function renderTasks(el) {
   const f = state.taskFilter;
-  const qs = new URLSearchParams({ ...f, search: state.search }).toString();
-  const tasks = await api('/api/tasks?' + qs);
+  const qs = new URLSearchParams({ ...f, ...(state.search ? { search: state.search } : {}) }).toString();
+  const [tasks, views] = await Promise.all([api('/api/tasks?' + qs), loadViews()]);
+  const sameFilter = (v) => JSON.stringify(Object.entries(v.filter).sort()) === JSON.stringify(Object.entries({ ...f, ...(state.search ? { search: state.search } : {}) }).sort());
+  const sel = (id, label, map, value) => `<select id="${id}" aria-label="${label}"><option value="">${label}</option>${opts(map, value)}</select>`;
+  const people = Object.fromEntries(lookups.assignees.map((a) => [a, '👤 ' + a]));
+  const projects = Object.fromEntries(lookups.projects.map((p) => [p, '📁 ' + p]));
   el.innerHTML = `
+    <div class="views-bar">
+      <span class="views-label">มุมมองที่บันทึก:</span>
+      ${views.map((v) => `<span class="view-chip ${sameFilter(v) ? 'on' : ''}"><button class="view-open" data-act="applyView" data-arg="${dataAttr({ id: v.id })}">${esc(v.name)} <b>${v.count}</b></button><button class="chip-x" data-act="deleteView" data-arg="${dataAttr({ id: v.id, name: v.name })}" aria-label="ลบมุมมอง ${esc(v.name)}">✕</button></span>`).join('') || '<span class="hint">ยังไม่มี — ตั้งตัวกรองแล้วกด "บันทึกมุมมองนี้"</span>'}
+    </div>
     <div class="toolbar">
-      <input type="search" id="taskSearch" placeholder="🔍 ค้นหางาน / ผู้รับผิดชอบ" value="${esc(state.search)}">
-      <select id="fPriority"><option value="">ทุกความสำคัญ</option>${opts(LABEL.priority, f.priority)}</select>
-      <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="fOverdue" ${f.overdue ? 'checked' : ''}> เฉพาะงานเลยกำหนด</label>
+      <input type="search" id="taskSearch" placeholder="🔍 ค้นหางาน / ผู้รับผิดชอบ / โครงการ" value="${esc(state.search)}">
+      ${sel('fAssignee', 'ทุกคน', people, f.assignee)}
+      ${sel('fStatus', 'ทุกสถานะ', LABEL.status, f.status)}
+      ${sel('fDue', 'ทุกวันส่ง', DUE_LABEL, f.due)}
+      ${sel('fPriority', 'ทุกความสำคัญ', LABEL.priority, f.priority)}
+      ${lookups.projects.length ? sel('fProject', 'ทุกโครงการ', projects, f.project) : ''}
+      <label class="check-inline"><input type="checkbox" id="fBlocked" ${f.blocked ? 'checked' : ''}> 🚧 ติดขัด</label>
       <span class="spacer"></span>
       <a class="btn ghost" href="/api/export/tasks.csv" download>⬇ Excel (CSV)</a>
       <div class="seg"><button data-mode="board" class="${state.taskMode === 'board' ? 'on' : ''}">▦ บอร์ด</button><button data-mode="list" class="${state.taskMode === 'list' ? 'on' : ''}">☰ รายการ</button></div>
       <button class="btn primary" data-act="new" data-arg='{"kind":"task"}'>＋ เพิ่มงาน</button>
     </div>
-    ${filterBar(f, tasks.length)}
+    ${filterBar(f, tasks.length, views.some(sameFilter))}
     <div id="taskArea"></div>`;
   const area = $('#taskArea');
   if (state.taskMode === 'board') {
@@ -511,26 +644,28 @@ async function renderTasks(el) {
     setupDnD(area);
   } else {
     area.innerHTML = tasks.length ? `<table><thead><tr><th>#</th><th>งาน</th><th>ผู้รับผิดชอบ</th><th>กำหนดเสร็จ</th><th>ความสำคัญ</th><th>สถานะ</th><th style="width:140px">ความคืบหน้า</th></tr></thead>
-      <tbody>${tasks.map((t, i) => `<tr class="${t.overdue ? 'overdue' : ''}" data-open="task:${t.id}"><td>${i + 1}</td><td><b>${esc(t.title)}</b><div style="font-size:12px;color:var(--muted)">${esc(t.category)} ${recBadge(t)}</div></td>
+      <tbody>${tasks.map((t, i) => `<tr class="${t.overdue ? 'overdue' : ''}" data-open="task:${t.id}"><td>${i + 1}</td><td><b>${esc(t.title)}</b>${t.blocked ? `<div class="blocked-note">🚧 ${esc(t.blocked_reason)}</div>` : ''}<div style="font-size:12px;color:var(--muted)">${esc(t.category)} ${projChip(t.project)} ${recBadge(t)}</div></td>
         <td>${esc(t.assignee || '-')}</td><td>${thDate(t.due_date)} ${dueChip(t)}</td><td>${prChip(t.priority)}</td><td>${statusSelect(t)}</td>
-        <td><div class="bar"><i style="width:${t.progress}%"></i></div><span style="font-size:12px">${t.progress}%</span></td></tr>`).join('')}</tbody></table>` : '<div class="card empty">ไม่พบงาน</div>';
+        <td><div class="bar"><i style="width:${t.progress}%"></i></div><span style="font-size:12px">${t.checklist_total ? `☑ ${t.checklist_done}/${t.checklist_total} ขั้น` : t.progress + '%'}</span></td></tr>`).join('')}</tbody></table>` : '<div class="card empty">ไม่พบงาน</div>';
   }
   bindSearch('#taskSearch');
-  $('#fPriority').addEventListener('change', (e) => { state.taskFilter = { ...f, priority: e.target.value || undefined }; clean(state.taskFilter); refresh(); });
-  $('#fOverdue').addEventListener('change', (e) => { state.taskFilter = { ...f, overdue: e.target.checked ? '1' : undefined }; clean(state.taskFilter); refresh(); });
+  const bindSel = (id, key) => $(id)?.addEventListener('change', (e) => { state.taskFilter = { ...f, [key]: e.target.value || undefined }; clean(state.taskFilter); refresh(); });
+  bindSel('#fAssignee', 'assignee'); bindSel('#fStatus', 'status'); bindSel('#fDue', 'due'); bindSel('#fPriority', 'priority'); bindSel('#fProject', 'project');
+  $('#fBlocked').addEventListener('change', (e) => { state.taskFilter = { ...f, blocked: e.target.checked ? '1' : undefined }; clean(state.taskFilter); refresh(); });
   $$('[data-mode]', el).forEach((b) => b.addEventListener('click', () => { state.taskMode = b.dataset.mode; localStorage.setItem('wms.taskMode', state.taskMode); refresh(); }));
 }
 const clean = (o) => Object.keys(o).forEach((k) => o[k] === undefined && delete o[k]);
 const FILTER_LABEL = {
-  overdue: () => '⚠️ งานเลยกำหนด', due_soon: () => '⏰ ใกล้ครบกำหนด', due_today: () => '📌 ครบกำหนดวันนี้', no_due: () => '🗂️ ยังไม่มีกำหนด',
-  status: (v) => `สถานะ: ${LABEL.status[v]}`, priority: (v) => `ความสำคัญ: ${LABEL.priority[v]}`,
+  due: (v) => DUE_LABEL[v] || v, status: (v) => `สถานะ: ${LABEL.status[v]}`, priority: (v) => `ความสำคัญ: ${LABEL.priority[v]}`,
+  assignee: (v) => `👤 ${esc(v)}`, project: (v) => `📁 ${esc(v)}`, blocked: () => '🚧 ติดขัด',
 };
-function filterBar(f, count) {
+function filterBar(f, count, alreadySaved) {
   const chips = Object.entries(f).filter(([k]) => FILTER_LABEL[k]).map(([k, v]) =>
     `<span class="filter-chip">${FILTER_LABEL[k](v)}<button class="chip-x" data-act="removeFilter" data-arg="${dataAttr({ key: k })}" aria-label="เอาตัวกรองนี้ออก">✕</button></span>`);
   if (state.search) chips.push(`<span class="filter-chip">🔍 "${esc(state.search)}"<button class="chip-x" data-act="removeFilter" data-arg='{"key":"search"}' aria-label="ล้างคำค้นหา">✕</button></span>`);
   if (!chips.length) return '';
-  return `<div class="filter-bar"><span class="filter-label">ตัวกรองที่ใช้อยู่ · พบ <b>${count}</b> งาน</span>${chips.join('')}<button class="btn sm ghost" data-act="clearFilters">ล้างตัวกรองทั้งหมด</button></div>`;
+  return `<div class="filter-bar"><span class="filter-label">ตัวกรองที่ใช้อยู่ · พบ <b>${count}</b> งาน</span>${chips.join('')}
+    <span class="spacer"></span>${alreadySaved ? '' : '<button class="btn sm green" data-act="saveView">💾 บันทึกมุมมองนี้</button>'}<button class="btn sm ghost" data-act="clearFilters">ล้างตัวกรองทั้งหมด</button></div>`;
 }
 ACTIONS.removeFilter = (el) => {
   const { key } = argOf(el);
@@ -538,13 +673,49 @@ ACTIONS.removeFilter = (el) => {
   refresh();
 };
 ACTIONS.clearFilters = () => { state.taskFilter = {}; state.search = ''; refresh(); };
+
+// ---------- saved views ----------
+async function loadViews() {
+  try { state.views = await api('/api/views'); } catch { state.views = []; }
+  renderSideViews();
+  return state.views;
+}
+function renderSideViews() {
+  $('#sideViews').innerHTML = state.views.length ? `<div class="side-title">⭐ มุมมองที่บันทึก</div>${state.views.map((v) =>
+    `<a href="#tasks" class="side-view" data-act="applyView" data-arg="${dataAttr({ id: v.id })}"><span>${esc(v.name)}</span><b>${v.count}</b></a>`).join('')}` : '';
+}
+ACTIONS.applyView = (el) => {
+  const v = state.views.find((x) => x.id === argOf(el).id);
+  if (!v) return;
+  const { search = '', ...filter } = v.filter;
+  state.taskFilter = filter; state.search = search;
+  $('#sidebar').classList.remove('open');
+  if (state.view === 'tasks') refresh(); else { state.keepFilter = true; state.keepSearch = true; location.hash = 'tasks'; }
+};
+ACTIONS.saveView = () => {
+  const filter = { ...state.taskFilter, ...(state.search ? { search: state.search } : {}) };
+  const guess = Object.entries(filter).map(([k, v]) => (FILTER_LABEL[k] ? FILTER_LABEL[k](v) : `"${v}"`).replace(/<[^>]+>/g, '')).join(' · ');
+  openForm({
+    title: '💾 บันทึกมุมมองนี้',
+    fields: [{ name: 'name', label: 'ชื่อมุมมอง *', full: true, value: guess.slice(0, 60), attrs: 'required maxlength="60"', hint: `ตัวกรอง: ${esc(guess)} — เปิดได้ในคลิกเดียวจากแถบด้านบนและเมนูด้านข้าง` }],
+    onSave: async (d) => { await api('/api/views', { method: 'POST', body: { name: d.name, filter } }); toast(`บันทึกมุมมอง "${d.name}" แล้ว`); },
+  });
+};
+ACTIONS.deleteView = async (el) => {
+  const { id, name } = argOf(el);
+  if (!confirm(`ลบมุมมอง "${name}"?`)) return;
+  try { await api(`/api/views/${id}`, { method: 'DELETE' }); toast('ลบมุมมองแล้ว'); refresh(); } catch (err) { toast(err.message, 'danger'); }
+};
+
 function taskCard(t) {
-  return `<div class="task-card ${t.overdue ? 'overdue' : t.due_soon ? 'soon' : ''} ${t.status === 'done' ? 'done' : ''}" draggable="true" data-id="${t.id}" data-open="task:${t.id}">
+  return `<div class="task-card ${t.overdue ? 'overdue' : t.due_soon ? 'soon' : ''} ${t.status === 'done' ? 'done' : ''} ${t.blocked ? 'blocked' : ''}" draggable="true" data-id="${t.id}" data-open="task:${t.id}">
+    ${t.blocked ? `<div class="blocked-banner" title="ติดขัด">🚧 ติดขัด: ${esc(t.blocked_reason)}</div>` : ''}
     <div class="tt">${esc(t.title)}</div>
     ${t.goal ? `<div style="font-size:12.5px;color:var(--green);margin-bottom:6px">🎯 ${esc(t.goal)}</div>` : ''}
-    <div class="meta">${prChip(t.priority)} ${dueChip(t)} ${recBadge(t)}</div>
+    <div class="meta">${prChip(t.priority)} ${dueChip(t)} ${recBadge(t)} ${projChip(t.project)}</div>
     <div class="meta" style="margin-top:6px"><span>📅 ${thDate(t.due_date)}</span>${t.assignee ? `<span>👤 ${esc(t.assignee)}</span>` : ''}</div>
     <div class="bar"><i style="width:${t.progress}%"></i></div>
+    ${t.checklist_total ? `<div class="steps-line">☑ เสร็จ <b>${t.checklist_done}</b> จาก <b>${t.checklist_total}</b> ขั้น${t.checklist_done < t.checklist_total ? ` · ถัดไป: ${esc(t.checklist.find((c) => !c.done).text)}` : ' ✓'}</div>` : ''}
     <div class="card-foot"><span class="hint">สถานะ</span>${statusSelect(t)}</div>
   </div>`;
 }
@@ -654,25 +825,109 @@ async function renderMeetings(el) {
       <span class="spacer"></span>
       <button class="btn primary" data-act="new" data-arg='{"kind":"meeting"}'>＋ บันทึกการประชุม</button>
     </div>
-    <div class="meeting-list">${visible.map((m) => {
-      const [y, mo, d] = m.meeting_date.split('-').map(Number);
-      const actions = (m.action_items || '').split('\n').filter((l) => l.trim()).length;
-      const upcomingInSeries = m.series_id ? list.filter((x) => x.series_id === m.series_id && x.meeting_date >= today).length : 0;
-      return `<div class="card meeting" data-open="meeting:${m.id}">
-        <div class="mdate ${m.meeting_date >= today ? 'upcoming' : ''}"><b>${d}</b><span>${TH_MON_S[mo - 1]} ${String(y + 543).slice(2)}</span></div>
-        <div><h4>${esc(m.title)} ${recBadge(m)}</h4>
-          <div class="info"><span>🕘 ${m.start_time || '-'}${m.end_time ? '–' + m.end_time : ''}</span>${m.location ? `<span>📍 ${esc(m.location)}</span>` : ''}${m.attendees ? `<span>👥 ${esc(m.attendees)}</span>` : ''}</div>
-          ${m.decisions || m.minutes ? `<div class="preview">${esc(m.decisions || m.minutes)}</div>` : '<div class="preview" style="color:var(--muted)">ยังไม่มีบันทึก — คลิกเพื่อจดบันทึกการประชุม</div>'}
-          ${m.linked_tasks.length ? `<div class="linked">${m.linked_tasks.map((t) => `<span class="chip s-${t.status}">🎯 ${esc(t.title)}</span>`).join('')}</div>` : ''}
-        </div>
-        <div style="text-align:right">${m.meeting_date >= today ? '<span class="chip s-done">กำลังจะมาถึง</span>' : '<span class="chip s-todo">ประชุมแล้ว</span>'}
-          <div style="font-size:12px;color:var(--muted);margin-top:6px">${actions} action items</div>
-          ${upcomingInSeries > 1 ? `<div style="font-size:12px;color:var(--navy-2);margin-top:4px">อีก ${upcomingInSeries - 1} ครั้งถัดไป (ดูในปฏิทิน)</div>` : ''}</div>
-      </div>`;
-    }).join('') || '<div class="card empty">ยังไม่มีบันทึกการประชุม</div>'}</div>`;
+    <div class="meeting-list">${visible.map((m) => meetingCard(m, list, today)).join('') || '<div class="card empty">ยังไม่มีบันทึกการประชุม</div>'}</div>`;
   bindSearch('#mSearch');
 }
+function meetingCard(m, list = [], today = ymd(new Date())) {
+  const [y, mo, d] = m.meeting_date.split('-').map(Number);
+  const pendingActions = parseActions(m.action_items).filter((a) => !m.linked_tasks.some((t) => t.title === a.title)).length;
+  const s = m.action_stats || { total: 0, done: 0, overdue: 0 };
+  const upcomingInSeries = m.series_id ? list.filter((x) => x.series_id === m.series_id && x.meeting_date >= today).length : 0;
+  return `<div class="card meeting" data-open="meeting:${m.id}">
+    <div class="mdate ${m.meeting_date >= today ? 'upcoming' : ''}"><b>${d}</b><span>${TH_MON_S[mo - 1]} ${String(y + 543).slice(2)}</span></div>
+    <div><h4>${esc(m.title)} ${recBadge(m)} ${projChip(m.project)}</h4>
+      <div class="info"><span>🕘 ${m.start_time || '-'}${m.end_time ? '–' + m.end_time : ''}</span>${m.location ? `<span>📍 ${esc(m.location)}</span>` : ''}${m.attendees ? `<span>👥 ${esc(m.attendees)}</span>` : ''}</div>
+      ${m.decisions || m.minutes ? `<div class="preview">${esc(m.decisions || m.minutes)}</div>` : '<div class="preview" style="color:var(--muted)">ยังไม่มีบันทึก — คลิกเพื่อจดบันทึกการประชุม</div>'}
+      ${m.linked_tasks.length ? `<div class="linked">${m.linked_tasks.map((t) => `<span class="chip s-${t.status} ${t.overdue ? 'overdue-outline' : ''}" data-open="task:${t.id}" title="${esc(t.assignee || '')}${t.due_date ? ' · ' + thDate(t.due_date) : ''}">${t.status === 'done' ? '✅' : t.overdue ? '⚠️' : '🎯'} ${esc(t.title)}</span>`).join('')}</div>` : ''}
+    </div>
+    <div class="meeting-side">${m.meeting_date >= today ? '<span class="chip s-done">กำลังจะมาถึง</span>' : '<span class="chip s-todo">ประชุมแล้ว</span>'}
+      ${s.total ? `<div class="action-progress"><span>มติเสร็จ <b>${s.done}/${s.total}</b></span><div class="bar"><i style="width:${Math.round((s.done / s.total) * 100)}%"></i></div>
+        ${s.overdue ? `<span class="overdue-text">⚠️ เลยกำหนด ${s.overdue}</span>` : ''}</div>` : ''}
+      ${pendingActions ? `<div class="pending-text">📝 ยังไม่สร้างเป็นงาน ${pendingActions}</div>` : ''}
+      ${upcomingInSeries > 1 ? `<div style="font-size:12px;color:var(--navy-2);margin-top:4px">อีก ${upcomingInSeries - 1} ครั้งถัดไป (ดูในปฏิทิน)</div>` : ''}</div>
+  </div>`;
+}
 
+// ---------- projects ----------
+ACTIONS.openProject = (el) => { location.hash = 'projects/' + encodeURIComponent(argOf(el).name); };
+async function renderProjects(el) {
+  if (state.project) return renderProject(el, state.project);
+  const list = await api('/api/projects');
+  $('#pageTitle').textContent = 'โครงการ';
+  el.innerHTML = list.length ? `<div class="project-grid">${list.map((p) => `
+    <div class="card project-card" data-act="openProject" data-arg="${dataAttr({ name: p.name })}" role="button" tabindex="0">
+      <h3>📁 ${esc(p.name)}</h3>
+      <div class="pc-stats"><span><b>${p.open}</b> ค้าง</span><span><b>${p.done}</b> เสร็จ</span>${p.overdue ? `<span class="overdue-text"><b>${p.overdue}</b> เลยกำหนด</span>` : ''}${p.blocked ? `<span class="blocked-text"><b>${p.blocked}</b> ติดขัด</span>` : ''}<span><b>${p.meetings}</b> ประชุม</span></div>
+      <div class="bar"><i style="width:${p.progress}%"></i></div>
+      <div class="pc-foot"><span>ความคืบหน้า ${p.progress}%</span><span>${p.next_due ? 'ส่งถัดไป ' + thDate(p.next_due, false) : 'ไม่มีวันส่งค้าง'}</span></div>
+    </div>`).join('')}</div>`
+    : `<div class="card empty">ยังไม่มีโครงการ — ใส่ชื่อในช่อง "📁 โครงการ" ของงานหรือบันทึกการประชุม แล้วโครงการจะปรากฏที่นี่</div>`;
+}
+async function renderProject(el, name) {
+  let p;
+  try { p = await api('/api/project?name=' + encodeURIComponent(name)); } catch (err) {
+    el.innerHTML = `<div class="card empty">${esc(err.message)} · <a href="#projects">กลับไปหน้าโครงการ</a></div>`; return;
+  }
+  $('#pageTitle').textContent = '📁 ' + p.name;
+  const row = (t) => `<li data-open="task:${t.id}" class="${t.overdue ? 'is-overdue' : ''}">
+      <div class="grow"><div class="t">${t.blocked ? '🚧 ' : ''}${esc(t.title)}</div>
+      <div class="s">${t.due_date ? thDate(t.due_date) : 'ไม่มีกำหนด'} · ${esc(t.assignee || 'ไม่ระบุผู้รับผิดชอบ')}${t.checklist_total ? ` · ☑ ${t.checklist_done}/${t.checklist_total}` : ''}${t.blocked ? ` · <span class="blocked-text">${esc(t.blocked_reason)}</span>` : ''}</div></div>
+      ${dueChip(t)} ${statusSelect(t)}</li>`;
+  el.innerHTML = `
+    <div class="toolbar"><a class="btn ghost" href="#projects">‹ ทุกโครงการ</a><span class="spacer"></span>
+      <button class="btn" data-act="filterTasks" data-arg="${dataAttr({ project: p.name })}">ดูในหน้างาน</button>
+      <button class="btn" data-act="new" data-arg="${dataAttr({ kind: 'meeting', preset: { project: p.name } })}">＋ บันทึกการประชุม</button>
+      <button class="btn primary" data-act="new" data-arg="${dataAttr({ kind: 'task', preset: { project: p.name } })}">＋ เพิ่มงานในโครงการ</button></div>
+    <div class="grid kpi">
+      ${[['📋', 'c-navy', p.open, 'งานที่ยังค้าง'], ['✅', 'c-green', p.done, 'เสร็จแล้ว'], ['⚠️', 'c-red', p.overdue, 'เลยกำหนด'], ['🚧', 'c-orange', p.blocked, 'ติดขัด']]
+        .map(([i, c, v, l]) => `<div class="card kpi-card"><div class="kpi-ico ${c}">${i}</div><div><div class="kpi-val">${v}</div><div class="kpi-label">${l}</div></div></div>`).join('')}
+    </div>
+    <div class="card" style="margin-top:18px"><div class="stat-row"><span>ความคืบหน้าโครงการ (เฉลี่ยจากทุกงาน)</span><b>${p.progress}%</b></div><div class="bar"><i style="width:${p.progress}%"></i></div></div>
+    <div class="grid two" style="margin-top:18px">
+      <div class="card">
+        <div class="section-bar">งานที่ต้องตามต่อ (${p.open_tasks.length})</div>
+        ${p.open_tasks.length ? `<ul class="num-list project-tasks">${p.open_tasks.map(row).join('')}</ul>` : '<div class="empty">ไม่มีงานค้าง 🎉</div>'}
+        ${p.done_tasks.length ? `<h3 style="margin-top:18px">✅ เสร็จล่าสุด</h3><ul class="mini-list">${p.done_tasks.map((t) => `<li data-open="task:${t.id}"><span class="t">${esc(t.title)}</span><span class="s">เสร็จ ${thDate(t.completed_at)} · ${esc(t.assignee || '-')}</span></li>`).join('')}</ul>` : ''}
+      </div>
+      <div>
+        <div class="card">
+          <div class="section-bar">วันส่งสำคัญ</div>
+          ${p.key_dates.length ? `<ul class="mini-list">${p.key_dates.map((k) => `<li data-open="${k.kind}:${k.id}"><span class="t">${k.kind === 'meeting' ? '👥' : k.overdue ? '⚠️' : '🎯'} ${esc(k.title)}</span><span class="s ${k.overdue ? 'overdue-text' : ''}">${thDate(k.at)}${k.overdue ? ' · เลยกำหนด' : ''}</span></li>`).join('')}</ul>` : '<div class="mini-empty">ไม่มีวันส่งที่กำลังจะมาถึง</div>'}
+        </div>
+        <div class="card" style="margin-top:18px">
+          <div class="section-bar">บันทึกประชุมที่เกี่ยวข้อง (${p.meeting_list.length})</div>
+          ${p.meeting_list.length ? `<div class="meeting-list compact">${p.meeting_list.map((m) => meetingCard(m)).join('')}</div>` : '<div class="mini-empty">ยังไม่มีบันทึกประชุมในโครงการนี้</div>'}
+        </div>
+      </div>
+    </div>`;
+}
+
+// ---------- weekly summary (copy to team chat) ----------
+ACTIONS.weeklySummary = () => openWeeklySummary('this');
+async function openWeeklySummary(week) {
+  let s;
+  try { s = await api('/api/summary/weekly?week=' + week); } catch (err) { toast(err.message, 'danger'); return; }
+  const list = (items, fmt) => items.length ? `<ul class="mini-list">${items.map((t) => `<li data-open="task:${t.id}"><span class="t">${esc(t.title)}</span><span class="s">${fmt(t)}</span></li>`).join('')}</ul>` : '<div class="mini-empty">-</div>';
+  openForm({
+    title: `📋 สรุปงานรายสัปดาห์ ${thDate(s.week.from, false)} – ${thDate(s.week.to, false)}`,
+    fields: [],
+    saveLabel: '📋 คัดลอกสรุปไปแชตทีม',
+    extra: `<div class="field full summary-switch"><div class="seg"><button type="button" data-week="this" class="${week === 'this' ? 'on' : ''}">สัปดาห์นี้</button><button type="button" data-week="last" class="${week === 'last' ? 'on' : ''}">สัปดาห์ที่แล้ว</button></div></div>
+      <div class="summary-grid full">
+        <div class="today-col info"><h4>✅ เสร็จแล้ว <span class="count">${s.done.length}</span></h4>${list(s.done, (t) => `${esc(t.assignee || '-')} · เสร็จ ${thDate(t.completed_at)}`)}</div>
+        <div class="today-col danger"><h4>⚠️ เลยกำหนด <span class="count">${s.overdue.length}</span></h4>${list(s.overdue, (t) => `${esc(t.assignee || '-')} · กำหนด ${thDate(t.due_date)}`)}</div>
+        <div class="today-col warning"><h4>🚧 ติดขัด <span class="count">${s.blocked.length}</span></h4>${list(s.blocked, (t) => esc(t.blocked_reason))}</div>
+        <div class="today-col muted"><h4>📅 ถึงกำหนดสัปดาห์หน้า <span class="count">${s.upcoming.length}</span></h4>${list(s.upcoming, (t) => `${esc(t.assignee || '-')} · ${thDate(t.due_date)}`)}</div>
+      </div>
+      <div class="field full"><label for="summaryText">ข้อความสำหรับวางในแชตทีม (แก้ไขได้ก่อนคัดลอก)</label><textarea id="summaryText" rows="12" class="summary-text">${esc(s.text)}</textarea></div>`,
+    onSave: async () => {
+      const text = $('#summaryText').value;
+      try { await navigator.clipboard.writeText(text); toast('คัดลอกสรุปแล้ว — วางในแชตทีมได้เลย'); }
+      catch { $('#summaryText').select(); throw new Error('คัดลอกอัตโนมัติไม่ได้ — ข้อความถูกเลือกไว้แล้ว กด Ctrl+C เพื่อคัดลอก'); }
+    },
+  });
+  $$('[data-week]').forEach((b) => b.addEventListener('click', () => openWeeklySummary(b.dataset.week)));
+}
 async function renderNotes(el) {
   const qs = new URLSearchParams({ ...(state.noteCat ? { category: state.noteCat } : {}), ...(state.search ? { search: state.search } : {}) });
   const notes = await api('/api/notes?' + qs);
@@ -807,14 +1062,21 @@ async function refresh() {
   $('#pageTitle').textContent = v.title;
   $('#pageSub').textContent = v.sub;
   $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === state.view));
+  await loadLookups();
   try { await v.render($('#view')); } catch (err) { if (err.status !== 401) $('#view').innerHTML = `<div class="card empty">โหลดข้อมูลไม่สำเร็จ: ${esc(err.message)}</div>`; }
+  if (state.view !== 'tasks') loadViews(); // keep sidebar counts fresh
   loadNotifications();
 }
 function route() {
-  const v = location.hash.slice(1) || 'dashboard';
+  // "#projects/ชื่อโครงการ" opens one project
+  const [v, ...rest] = (location.hash.slice(1) || 'dashboard').split('/');
   const next = VIEWS[v] ? v : 'dashboard';
-  if (next !== state.view) { state.search = ''; if (!state.keepFilter) state.taskFilter = {}; }
-  state.keepFilter = false;
+  if (next !== state.view) {
+    if (!state.keepSearch) state.search = '';
+    if (!state.keepFilter) state.taskFilter = {};
+  }
+  state.keepFilter = false; state.keepSearch = false;
+  state.project = next === 'projects' ? decodeURIComponent(rest.join('/')) : '';
   state.view = next;
   $('#sidebar').classList.remove('open');
   $('#userPanel').classList.add('hidden');
@@ -826,21 +1088,30 @@ $('#quickAdd').onclick = () => taskForm();
 
 // ---------- notifications ----------
 const notified = new Set(JSON.parse(sessionStorage.getItem('wms.notified') || '[]'));
+const notifKey = (x) => `${x.kind}${x.id}${x.level}${x.at}`;
 let firstLoad = true;
 let pollTimer = null;
+let lastItems = [];
 function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
 async function loadNotifications() {
   let n;
   try { n = await api('/api/notifications'); } catch { return; }
+  lastItems = n.items;
   const badge = $('#bellBadge');
   badge.textContent = n.count;
   badge.classList.toggle('hidden', !n.count);
   badge.style.background = n.overdue ? 'var(--red)' : 'var(--orange)';
-  $('#notifList').innerHTML = n.items.length ? n.items.map((x) => `
+  $('#notifList').innerHTML = (n.items.length ? n.items.map((x, i) => `
     <div class="notif ${x.level}" data-open="${x.kind}:${x.id}">
-      <span class="dot"></span><div><div class="notif-title">${esc(x.title)}</div><div class="notif-msg">${esc(x.message)}</div></div></div>`).join('') : '<div class="empty">ไม่มีการแจ้งเตือน ✨</div>';
+      <span class="dot"></span>
+      <div class="notif-body"><div class="notif-title">${esc(x.title)}</div><div class="notif-msg">${esc(x.message)}</div>
+        <div class="snooze-row"><span>เลื่อนเตือน:</span>
+          <button class="snooze-btn" data-act="snooze" data-arg="${dataAttr({ i, preset: '1h' })}">⏰ อีก 1 ชม.</button>
+          <button class="snooze-btn" data-act="snooze" data-arg="${dataAttr({ i, preset: 'tomorrow' })}">🌅 พรุ่งนี้เช้า</button></div></div></div>`).join('')
+    : '<div class="empty">ไม่มีการแจ้งเตือน ✨</div>')
+    + (n.snoozed ? `<div class="snoozed-foot">💤 เลื่อนเตือนไว้ ${n.snoozed} รายการ — จะกลับมาเตือนเมื่อถึงเวลา</div>` : '');
   // every item that newly reached its reminder time triggers a ring / browser notification once
-  const fresh = n.items.filter((x) => !notified.has(`${x.kind}${x.id}${x.level}${x.at}`));
+  const fresh = n.items.filter((x) => !notified.has(notifKey(x)));
   if (fresh.length) {
     $('#bellBtn').classList.remove('ring'); void $('#bellBtn').offsetWidth; $('#bellBtn').classList.add('ring');
     if (n.overdue && firstLoad) toast(`⚠ มีงานเลยกำหนด ${n.overdue} งาน — คลิกที่กระดิ่งเพื่อดูรายละเอียด`, 'danger');
@@ -849,14 +1120,28 @@ async function loadNotifications() {
       const title = { danger: '⚠ งานเลยกำหนด', warning: '⏰ ใกล้ครบกำหนด', info: '🔔 ใกล้ถึงเวลา' };
       for (const x of fresh.slice(0, 3)) new Notification(title[x.level], { body: `${x.title}\n${x.message}`, icon: '/favicon.svg', tag: `${x.kind}${x.id}` });
     }
-    fresh.forEach((x) => notified.add(`${x.kind}${x.id}${x.level}${x.at}`));
+    fresh.forEach((x) => notified.add(notifKey(x)));
     sessionStorage.setItem('wms.notified', JSON.stringify([...notified]));
   }
   firstLoad = false;
 }
+// snooze keeps the due date; the reminder comes back (and rings again) when the snooze ends
+ACTIONS.snooze = async (el) => {
+  const { i, preset } = argOf(el);
+  const x = lastItems[i];
+  if (!x) return;
+  try {
+    const r = await api('/api/notifications/snooze', { method: 'POST', body: { kind: x.kind, id: x.id, preset } });
+    notified.delete(notifKey(x));
+    sessionStorage.setItem('wms.notified', JSON.stringify([...notified]));
+    toast(`💤 เลื่อนเตือน "${x.title}" ถึง ${thDate(r.snooze_until)} — วันส่งเดิมไม่เปลี่ยน`);
+    loadNotifications();
+  } catch (err) { toast(err.message, 'danger'); }
+};
 $('#bellBtn').onclick = (e) => { e.stopPropagation(); $('#notifPanel').classList.toggle('hidden'); $('#userPanel').classList.add('hidden'); };
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('.bell-wrap') || e.target.closest('.notif')) $('#notifPanel').classList.add('hidden');
+  const inBell = e.target.closest('.bell-wrap');
+  if (!inBell || (e.target.closest('.notif') && !e.target.closest('.snooze-btn'))) $('#notifPanel').classList.add('hidden');
   if (!e.target.closest('.user-wrap')) $('#userPanel').classList.add('hidden');
 });
 $('#enablePush').onclick = async (e) => {

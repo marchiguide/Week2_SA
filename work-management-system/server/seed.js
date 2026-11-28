@@ -10,7 +10,8 @@ function seed(h) {
     agenda: '1. ทบทวนผลงานไตรมาสที่ผ่านมา\n2. กำหนดเป้าหมาย SMART ไตรมาส 1\n3. แบ่งความรับผิดชอบ',
     minutes: 'ที่ประชุมทบทวน KPI ไตรมาสที่ผ่านมา บรรลุ 82% ของเป้าหมาย\nเสนอให้ใช้ระบบติดตามงานกลางเพื่อลดงานตกหล่น',
     decisions: 'อนุมัติเป้าหมายเพิ่มยอดบริการออนไลน์ 20% ภายใน 31 มี.ค.\nใช้ Work Management System เป็นเครื่องมือหลัก',
-    action_items: '- จัดทำแผนปฏิบัติการ (Action Plan) รายเดือน @สมชาย\n- สรุปตัวชี้วัด KPI ของแต่ละทีม @วิภา\n- เตรียมหลักสูตรอบรม Effective Communication @HR',
+    action_items: '- จัดทำแผนปฏิบัติการ (Action Plan) รายเดือน @สมชาย\n- สรุปตัวชี้วัด KPI ของแต่ละทีม @วิภา\n- เตรียมหลักสูตรอบรม Effective Communication @HR\n- นัดประชุมติดตามผลกับทีมขาย @PM',
+    project: 'แผนกลยุทธ์ Q1',
   }));
   h.createItem('meetings', h.MEETING_COLS, h.meetingFromBody({
     title: 'ประชุมติดตามผลการปฏิบัติงานประจำสัปดาห์', meeting_date: day(1), start_time: '14:00', end_time: '15:00',
@@ -19,15 +20,18 @@ function seed(h) {
     recurrence: 'weekly', recurrence_until: day(60), remind_minutes: 30,
   }));
 
+  const Q1 = 'แผนกลยุทธ์ Q1';
   const tasks = [
-    { title: 'จัดทำแผนปฏิบัติการ (Action Plan) รายเดือน', goal: 'แผนครบ 3 เดือน อนุมัติภายในสัปดาห์นี้', priority: 'high', status: 'in_progress', assignee: 'สมชาย', due_date: d(-1), progress: 60, category: 'วางแผน', meeting_id: m1 },
-    { title: 'สรุปตัวชี้วัด KPI ของแต่ละทีม', goal: 'KPI ทีมละ 3–5 ตัว วัดผลได้', priority: 'urgent', status: 'todo', assignee: 'วิภา', due_date: d(-2, '12:00'), progress: 10, category: 'ติดตามผล', meeting_id: m1 },
-    { title: 'เตรียมหลักสูตรอบรม Effective Communication', priority: 'medium', status: 'todo', assignee: 'HR', due_date: d(5), progress: 0, category: 'พัฒนาบุคลากร', meeting_id: m1 },
+    { title: 'จัดทำแผนปฏิบัติการ (Action Plan) รายเดือน', goal: 'แผนครบ 3 เดือน อนุมัติภายในสัปดาห์นี้', priority: 'high', status: 'in_progress', assignee: 'สมชาย', due_date: d(-1), progress: 60, category: 'วางแผน', meeting_id: m1, project: Q1 },
+    { title: 'สรุปตัวชี้วัด KPI ของแต่ละทีม', goal: 'KPI ทีมละ 3–5 ตัว วัดผลได้', priority: 'urgent', status: 'todo', assignee: 'วิภา', due_date: d(-2, '12:00'), progress: 10, category: 'ติดตามผล', meeting_id: m1, project: Q1 },
+    { title: 'เตรียมหลักสูตรอบรม Effective Communication', priority: 'medium', status: 'todo', assignee: 'HR', due_date: d(5), progress: 0, category: 'พัฒนาบุคลากร', meeting_id: m1, project: Q1 },
     { title: 'รีวิวรายงานผลการดำเนินงานประจำเดือน', priority: 'high', status: 'review', assignee: 'ผู้จัดการ', due_date: d(1, '10:00'), progress: 90, category: 'ติดตามผล', recurrence: 'monthly', remind_minutes: 1440 },
-    { title: 'อัปเดตคู่มือการทำงาน (Knowledge Base)', goal: 'คู่มือครบทุกกระบวนการหลัก', priority: 'low', status: 'in_progress', assignee: 'ทีมเอกสาร', due_date: d(10), progress: 35, category: 'จัดการความรู้' },
-    { title: 'ส่งใบเสนอราคาลูกค้า A', priority: 'urgent', status: 'todo', assignee: 'ฝ่ายขาย', due_date: d(0, '23:00'), progress: 50, category: 'งานทั่วไป' },
-    { title: 'จัดประชุม Kick-off โครงการใหม่', priority: 'medium', status: 'done', assignee: 'PM', due_date: d(2), progress: 100, category: 'บริหารทีม' },
-    { title: 'ปรับปรุงขั้นตอนอนุมัติเอกสาร (Work Improvement)', priority: 'medium', status: 'todo', assignee: 'ทีม Process', start_date: day(2), due_date: d(14), progress: 0, category: 'ปรับปรุงงาน' },
+    { title: 'อัปเดตคู่มือการทำงาน (Knowledge Base)', goal: 'คู่มือครบทุกกระบวนการหลัก', priority: 'low', status: 'in_progress', assignee: 'ทีมเอกสาร', due_date: d(10), category: 'จัดการความรู้', project: 'Knowledge Base',
+      checklist: [{ text: 'รวบรวมกระบวนการหลัก', done: true }, { text: 'เขียนคู่มือฝ่ายขาย', done: true }, { text: 'เขียนคู่มือฝ่ายบัญชี', done: true }, { text: 'ให้หัวหน้าทีมรีวิว', done: false }, { text: 'เผยแพร่บนอินทราเน็ต', done: false }] },
+    { title: 'ส่งใบเสนอราคาลูกค้า A', priority: 'urgent', status: 'in_progress', assignee: 'ฝ่ายขาย', due_date: d(0, '23:00'), progress: 50, category: 'งานทั่วไป', blocked: true, blocked_reason: 'รอข้อมูลราคาจากฝ่ายจัดซื้อ' },
+    { title: 'จัดประชุม Kick-off โครงการใหม่', priority: 'medium', status: 'done', assignee: 'PM', due_date: d(2), progress: 100, category: 'บริหารทีม', project: Q1 },
+    { title: 'ปรับปรุงขั้นตอนอนุมัติเอกสาร (Work Improvement)', priority: 'medium', status: 'todo', assignee: 'ทีม Process', start_date: day(2), due_date: d(14), category: 'ปรับปรุงงาน', project: 'ปรับปรุงกระบวนการ',
+      checklist: [{ text: 'สำรวจขั้นตอนปัจจุบัน', done: false }, { text: 'ออกแบบขั้นตอนใหม่', done: false }, { text: 'ทดลองใช้ 1 ทีม', done: false }] },
   ];
   for (const t of tasks) h.insert('tasks', h.TASK_COLS, h.taskFromBody(t));
 
@@ -47,5 +51,9 @@ function seed(h) {
     { title: 'วันหยุดบริษัท', type: 'event', start: day(12), all_day: true },
   ];
   for (const e of events) h.createItem('events', h.EVENT_COLS, h.eventFromBody(e));
+
+  h.addView('งานสัปดาห์นี้', { due: 'this_week' });
+  h.addView('งานที่รอตรวจ', { status: 'review' });
+  h.addView('งานติดขัด', { blocked: '1' });
 }
 module.exports = { seed };

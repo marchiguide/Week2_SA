@@ -72,16 +72,24 @@ function remindField(v) {
 function recurrenceFields(m) {
   const recurrence = pick(m.recurrence ?? '', ENUMS.recurrence, '');
   const recurrence_until = recurrence ? dateField(m.recurrence_until, DATE_RE, 'recurrence_until') : '';
-  return { recurrence, recurrence_until, remind_minutes: remindField(m.remind_minutes), series_id: m.series_id ?? null };
+  return { recurrence, recurrence_until, remind_minutes: remindField(m.remind_minutes), series_id: m.series_id ?? null, snooze_until: str(m.snooze_until, 16) };
 }
 
 // ---------- row mappers ----------
+function parseChecklist(s) {
+  try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
+}
 function taskOut(t, now = nowLocal()) {
   const due = dueKey(t.due_date);
   const remind = remindOf(t, 'task');
   const overdue = !!due && t.status !== 'done' && due < now;
   const dueSoon = !!due && t.status !== 'done' && !overdue && remind >= 0 && addMinutes(due, -remind) <= now;
-  return { ...t, overdue, due_soon: dueSoon };
+  const checklist = parseChecklist(t.checklist);
+  return {
+    ...t, overdue, due_soon: dueSoon, blocked: !!t.blocked, checklist,
+    checklist_done: checklist.filter((c) => c.done).length, checklist_total: checklist.length,
+    snoozed: !!t.snooze_until && t.snooze_until > now,
+  };
 }
 function noteOut(n) {
   const { secret_enc, ...rest } = n;
@@ -105,15 +113,27 @@ function getRow(table, id) {
   if (!row) throw new HttpError(404, 'ไม่พบข้อมูล');
   return row;
 }
-const SERIES_COLS = ['recurrence', 'recurrence_until', 'series_id', 'remind_minutes'];
+const SERIES_COLS = ['recurrence', 'recurrence_until', 'series_id', 'remind_minutes', 'snooze_until'];
 
 // ---------- tasks ----------
-const TASK_COLS = ['title', 'description', 'goal', 'category', 'priority', 'status', 'assignee', 'start_date', 'due_date', 'progress', 'meeting_id', 'completed_at', ...SERIES_COLS];
+const TASK_COLS = ['title', 'description', 'goal', 'category', 'priority', 'status', 'assignee', 'start_date', 'due_date', 'progress', 'meeting_id', 'completed_at',
+  'project', 'checklist', 'blocked', 'blocked_reason', ...SERIES_COLS];
+function checklistField(v) {
+  const list = Array.isArray(v) ? v : parseChecklist(v);
+  if (list.length > 50) throw new HttpError(400, 'เช็กลิสต์มีได้สูงสุด 50 ขั้น');
+  return list.map((c) => ({ text: str(c?.text, 200), done: !!c?.done })).filter((c) => c.text);
+}
 function taskFromBody(b, existing = {}) {
   const merged = { ...existing, ...b };
   const status = pick(merged.status, ENUMS.status, 'todo');
+  const checklist = checklistField(merged.checklist);
   let progress = Math.max(0, Math.min(100, parseInt(merged.progress ?? 0, 10) || 0));
+  // with a checklist, progress follows the ticked steps
+  if (checklist.length) progress = Math.round((checklist.filter((c) => c.done).length / checklist.length) * 100);
   if (status === 'done') progress = 100;
+  const blocked = status !== 'done' && !!merged.blocked;
+  const blocked_reason = blocked ? str(merged.blocked_reason, 300) : '';
+  if (blocked && !blocked_reason) throw new HttpError(400, 'กรุณาระบุเหตุผลที่ติดขัด');
   const out = {
     title: requireTitle(merged),
     description: str(merged.description),
@@ -127,7 +147,12 @@ function taskFromBody(b, existing = {}) {
     progress,
     meeting_id: merged.meeting_id ? Number(merged.meeting_id) : null,
     completed_at: status === 'done' ? (existing.status === 'done' ? existing.completed_at : nowLocal()) : null,
+    project: str(merged.project, 80),
+    checklist: JSON.stringify(checklist),
+    blocked: blocked ? 1 : 0,
+    blocked_reason,
     ...recurrenceFields(merged),
+    snooze_until: str(merged.snooze_until, 16),
   };
   if (out.recurrence && !out.due_date) throw new HttpError(400, 'งานที่เกิดซ้ำต้องมีวันกำหนดเสร็จ');
   return out;
@@ -144,7 +169,8 @@ function spawnNextTask(t) {
   if (t.series_id == null) db.prepare('UPDATE tasks SET series_id = ? WHERE id = ?').run(t.id, t.id);
   const shift = rec.dayDiff(t.due_date.slice(0, 10), nextYmd);
   const id = insert('tasks', TASK_COLS, {
-    ...t, status: 'todo', progress: 0, completed_at: null, series_id: series,
+    ...t, status: 'todo', progress: 0, completed_at: null, series_id: series, blocked: 0, blocked_reason: '', snooze_until: '',
+    checklist: JSON.stringify(parseChecklist(t.checklist).map((c) => ({ ...c, done: false }))),
     due_date: nextDue, start_date: t.start_date ? rec.shiftDays(t.start_date, shift) : '',
   });
   return taskOut(getRow('tasks', id));
@@ -154,7 +180,11 @@ function listTasks(q) {
   const params = [];
   if (q.status) { where.push('status = ?'); params.push(q.status); }
   if (q.priority) { where.push('priority = ?'); params.push(q.priority); }
-  if (q.search) { where.push('(title LIKE ? OR description LIKE ? OR assignee LIKE ?)'); params.push(...Array(3).fill(`%${q.search}%`)); }
+  if (q.search) { where.push('(title LIKE ? OR description LIKE ? OR assignee LIKE ? OR project LIKE ?)'); params.push(...Array(4).fill(`%${q.search}%`)); }
+  if (q.assignee) { where.push('assignee = ?'); params.push(q.assignee); }
+  if (q.project) { where.push('project = ?'); params.push(q.project); }
+  if (q.blocked === '1') where.push("blocked = 1 AND status <> 'done'");
+  if (q.meeting_id) { where.push('meeting_id = ?'); params.push(Number(q.meeting_id)); }
   const sql = `SELECT * FROM tasks ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY (status = 'done'), CASE WHEN due_date = '' THEN 1 ELSE 0 END, due_date,
     CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END`;
@@ -164,11 +194,34 @@ function listTasks(q) {
   if (q.due_soon === '1') rows = rows.filter((t) => t.due_soon);
   if (q.due_today === '1') rows = rows.filter((t) => t.status !== 'done' && t.due_date.slice(0, 10) === now.slice(0, 10));
   if (q.no_due === '1') rows = rows.filter((t) => t.status !== 'done' && !t.due_date);
+  // unified due-date filter used by the task toolbar and saved views
+  if (q.due) {
+    const open = (t) => t.status !== 'done';
+    const day = (t) => t.due_date.slice(0, 10);
+    const tw = weekRange(now, 0); const nw = weekRange(now, 1);
+    const f = {
+      overdue: (t) => t.overdue, soon: (t) => t.due_soon, today: (t) => open(t) && day(t) === now.slice(0, 10),
+      this_week: (t) => open(t) && t.due_date && day(t) >= tw.from && day(t) <= tw.to,
+      next_week: (t) => open(t) && t.due_date && day(t) >= nw.from && day(t) <= nw.to,
+      none: (t) => open(t) && !t.due_date,
+    }[q.due];
+    if (!f) throw new HttpError(400, `ตัวกรองวันส่งไม่ถูกต้อง: ${q.due}`);
+    rows = rows.filter(f);
+  }
   return rows;
+}
+/** Monday–Sunday week containing `nowStr` (+offset weeks), as YYYY-MM-DD. */
+function weekRange(nowStr, offset = 0) {
+  const d = new Date(nowStr.slice(0, 10) + 'T00:00:00Z');
+  const dow = (d.getUTCDay() + 6) % 7; // Mon = 0
+  d.setUTCDate(d.getUTCDate() - dow + offset * 7);
+  const from = d.toISOString().slice(0, 10);
+  d.setUTCDate(d.getUTCDate() + 6);
+  return { from, to: d.toISOString().slice(0, 10) };
 }
 
 // ---------- meetings ----------
-const MEETING_COLS = ['title', 'meeting_date', 'start_time', 'end_time', 'location', 'chairperson', 'attendees', 'agenda', 'minutes', 'decisions', 'action_items', ...SERIES_COLS];
+const MEETING_COLS = ['title', 'meeting_date', 'start_time', 'end_time', 'location', 'chairperson', 'attendees', 'agenda', 'minutes', 'decisions', 'action_items', 'project', ...SERIES_COLS];
 function meetingFromBody(b, existing = {}) {
   const m = { ...existing, ...b };
   const meeting_date = dateField(m.meeting_date, DATE_RE, 'meeting_date');
@@ -179,13 +232,25 @@ function meetingFromBody(b, existing = {}) {
     start_time: time(m.start_time, 'start_time'), end_time: time(m.end_time, 'end_time'),
     location: str(m.location, 200), chairperson: str(m.chairperson, 100), attendees: str(m.attendees, 2000),
     agenda: str(m.agenda, 20000), minutes: str(m.minutes, 50000), decisions: str(m.decisions, 20000), action_items: str(m.action_items, 20000),
+    project: str(m.project, 80),
     ...recurrenceFields(m),
   };
 }
-function meetingOut(m) {
-  const tasks = db.prepare('SELECT id, title, status FROM tasks WHERE meeting_id = ?').all(m.id);
+function meetingOut(m, now = nowLocal()) {
+  const tasks = db.prepare('SELECT * FROM tasks WHERE meeting_id = ? ORDER BY id').all(m.id).map((t) => {
+    const o = taskOut(t, now);
+    return { id: o.id, title: o.title, status: o.status, assignee: o.assignee, due_date: o.due_date, priority: o.priority, progress: o.progress, overdue: o.overdue, blocked: o.blocked, blocked_reason: o.blocked_reason };
+  });
   const series_count = m.series_id ? db.prepare('SELECT COUNT(*) c FROM meetings WHERE series_id = ?').get(m.series_id).c : 0;
-  return { ...m, linked_tasks: tasks, series_count };
+  const action_stats = { total: tasks.length, done: tasks.filter((t) => t.status === 'done').length, overdue: tasks.filter((t) => t.overdue).length };
+  return { ...m, linked_tasks: tasks, series_count, action_stats };
+}
+/** "- งาน @ชื่อ" lines → [{title, assignee}] (same rule as the UI) */
+function parseActionItems(text) {
+  return (text || '').split('\n').map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean).map((line) => {
+    const [, title, who] = line.match(/^(.*?)(?:\s+@(\S+))?$/);
+    return { title: title.slice(0, 200), assignee: who || '' };
+  });
 }
 
 // ---------- notes ----------
@@ -219,8 +284,8 @@ function eventFromBody(b, existing = {}) {
 // ---------- recurring series for meetings / events ----------
 const SERIES = {
   meetings: { cols: MEETING_COLS, dateOf: (r) => r.meeting_date, shift: (r, n) => ({ meeting_date: rec.shiftDays(r.meeting_date, n) }),
-    blank: { minutes: '', decisions: '', action_items: '' } },
-  events: { cols: EVENT_COLS, dateOf: (r) => r.start.slice(0, 10), shift: (r, n) => ({ start: rec.shiftDays(r.start, n), end: rec.shiftDays(r.end, n) }), blank: {} },
+    blank: { minutes: '', decisions: '', action_items: '', snooze_until: '' } },
+  events: { cols: EVENT_COLS, dateOf: (r) => r.start.slice(0, 10), shift: (r, n) => ({ start: rec.shiftDays(r.start, n), end: rec.shiftDays(r.end, n) }), blank: { snooze_until: '' } },
 };
 /** Generate the following occurrences of a recurring item (the item itself is occurrence #1). */
 function expandSeries(table, id) {
@@ -287,8 +352,10 @@ function notifications() {
   const today = now.slice(0, 10);
   const horizon = addDays(now, 31); // max reminder lead time is 30 days
   const list = [];
+  let snoozed = 0;
   for (const t of listTasks({})) {
     if (t.status === 'done' || !t.due_date) continue;
+    if (t.snoozed && (t.overdue || t.due_soon)) { snoozed++; continue; }
     if (t.overdue) list.push({ level: 'danger', kind: 'task', id: t.id, title: t.title, message: `งานเลยกำหนด (${t.due_date.replace('T', ' ')})`, at: t.due_date });
     else if (t.due_soon) list.push({ level: 'warning', kind: 'task', id: t.id, title: t.title, message: `ใกล้ครบกำหนด (${t.due_date.replace('T', ' ')})`, at: t.due_date });
   }
@@ -299,6 +366,7 @@ function notifications() {
     const key = startKey(at);
     if (allDay ? at < today : key < now) return;            // already started
     if (addMinutes(key, -remind) > now) return;              // reminder time not reached yet
+    if (row.snooze_until && row.snooze_until > now) { snoozed++; return; }
     list.push({ level: 'info', kind, id: row.id, title: row.title, message: `${label} ${at.replace('T', ' ')}${remind > 0 ? ` · เตือนล่วงหน้า ${leadText(remind)}` : ''}`, at: key });
   };
   for (const e of db.prepare('SELECT * FROM events WHERE start >= ? AND start <= ?').all(today, horizon)) upcoming('event', e, e.all_day ? e.start.slice(0, 10) : e.start, 'กิจกรรม');
@@ -307,7 +375,7 @@ function notifications() {
   }
   const order = { danger: 0, warning: 1, info: 2 };
   list.sort((a, b) => order[a.level] - order[b.level] || a.at.localeCompare(b.at));
-  return { now, count: list.length, overdue: list.filter((n) => n.level === 'danger').length, items: list };
+  return { now, count: list.length, overdue: list.filter((n) => n.level === 'danger').length, snoozed, items: list };
 }
 
 // ---------- dashboard ----------
@@ -332,6 +400,7 @@ function dashboard() {
     totals: {
       tasks: tasks.length, done: done.length, overdue: tasks.filter((t) => t.overdue).length,
       due_soon: tasks.filter((t) => t.due_soon).length,
+      blocked: tasks.filter((t) => t.status !== 'done' && t.blocked).length,
       meetings: db.prepare('SELECT COUNT(*) c FROM meetings WHERE meeting_date <= ?').get(now.slice(0, 10)).c,
       notes: db.prepare('SELECT COUNT(*) c FROM notes').get().c,
       events_upcoming: db.prepare('SELECT COUNT(*) c FROM events WHERE start >= ? AND start <= ?').get(now.slice(0, 10), addDays(now, 30)).c,
@@ -468,7 +537,7 @@ function seriesCrud(base, table, cols, fromBody, out, list) {
 }
 seriesCrud('/api/meetings', 'meetings', MEETING_COLS, meetingFromBody, meetingOut,
   (q) => db.prepare(`SELECT * FROM meetings ${q.search ? 'WHERE title LIKE ? OR minutes LIKE ? OR agenda LIKE ?' : ''} ORDER BY meeting_date DESC, start_time DESC`)
-    .all(...(q.search ? Array(3).fill(`%${q.search}%`) : [])).map(meetingOut));
+    .all(...(q.search ? Array(3).fill(`%${q.search}%`) : [])).filter((m) => !q.project || m.project === q.project).map((m) => meetingOut(m)));
 seriesCrud('/api/events', 'events', EVENT_COLS, eventFromBody, eventOut,
   () => db.prepare('SELECT * FROM events ORDER BY start').all().map(eventOut));
 
@@ -492,21 +561,133 @@ route('GET', '/api/notes/:id/secret', (req) => {
   return { secret: n.secret_enc ? decrypt(n.secret_enc) : '' };
 });
 
-// convert meeting action items (one per line) into tasks
+// meeting action items → tasks.
+// body.items = [{title, assignee, due_date, priority}] creates exactly those (chosen in the minutes form);
+// without items, every action-item line that is not a task yet is created (v1.0 behaviour).
 route('POST', '/api/meetings/:id/tasks', (req) => {
   const m = getRow('meetings', req.params.id);
-  const lines = (m.action_items || '').split('\n').map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean);
   const existing = new Set(db.prepare('SELECT title FROM tasks WHERE meeting_id = ?').all(m.id).map((t) => t.title));
-  const due = req.body?.due_date || '';
+  const items = Array.isArray(req.body?.items) ? req.body.items : parseActionItems(m.action_items).map((a) => ({ ...a, due_date: req.body?.due_date || '' }));
+  if (items.length > 50) throw new HttpError(400, 'สร้างได้ครั้งละไม่เกิน 50 งาน');
+  // validate everything first so a bad row creates nothing
+  const rows = items.map((it) => taskFromBody({
+    title: it.title, assignee: it.assignee || '', due_date: it.due_date || '', priority: it.priority || 'medium',
+    category: 'จากการประชุม', meeting_id: m.id, project: m.project || '',
+    description: `มาจากการประชุม: ${m.title} (${m.meeting_date})`,
+  })).filter((t) => !existing.has(t.title));
   const created = [];
-  for (const line of lines) {
-    // "งาน @ผู้รับผิดชอบ" → assignee
-    const [, title, who] = line.match(/^(.*?)(?:\s+@(\S+))?$/);
-    if (existing.has(title)) continue;
-    const id = insert('tasks', TASK_COLS, taskFromBody({ title, assignee: who || '', category: 'จากการประชุม', meeting_id: m.id, due_date: due, description: `มาจากการประชุม: ${m.title} (${m.meeting_date})` }));
-    created.push(taskOut(getRow('tasks', id)));
-  }
+  db.exec('BEGIN');
+  try {
+    for (const t of rows) { if (existing.has(t.title)) continue; existing.add(t.title); created.push(taskOut(getRow('tasks', insert('tasks', TASK_COLS, t)))); }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
   return [201, { created }];
+});
+
+// ----- snooze a reminder from the bell (due date stays the same) -----
+route('POST', '/api/notifications/snooze', (req) => {
+  const { kind, id, preset, until } = req.body;
+  const table = { task: 'tasks', event: 'events', meeting: 'meetings' }[kind];
+  if (!table) throw new HttpError(400, 'ประเภทรายการไม่ถูกต้อง');
+  getRow(table, Number(id));
+  const now = nowLocal();
+  let snoozeUntil;
+  if (preset === '1h') snoozeUntil = addMinutes(now, 60);
+  else if (preset === 'tomorrow') snoozeUntil = addDays(now, 1).slice(0, 10) + 'T09:00';
+  else if (preset === 'clear') snoozeUntil = '';
+  else if (DATETIME_RE.test(until || '') && until.length === 16 && until > now) snoozeUntil = until;
+  else throw new HttpError(400, 'กรุณาเลือกเวลาเลื่อนเตือน');
+  db.prepare(`UPDATE ${table} SET snooze_until = ? WHERE id = ?`).run(snoozeUntil, Number(id));
+  return { ok: true, snooze_until: snoozeUntil };
+});
+
+// ----- saved task views (one-click shortcuts) -----
+const VIEW_KEYS = ['status', 'priority', 'assignee', 'project', 'due', 'blocked', 'search'];
+function viewOut(v) { let filter = {}; try { filter = JSON.parse(v.filter); } catch {} return { ...v, filter, count: listTasks(filter).length }; }
+route('GET', '/api/views', () => db.prepare('SELECT * FROM saved_views ORDER BY id').all().map(viewOut));
+route('POST', '/api/views', (req) => {
+  const name = str(req.body.name, 60);
+  if (!name) throw new HttpError(400, 'กรุณาตั้งชื่อมุมมอง');
+  const filter = Object.fromEntries(Object.entries(req.body.filter || {}).filter(([k, v]) => VIEW_KEYS.includes(k) && v !== '' && v != null).map(([k, v]) => [k, String(v).slice(0, 100)]));
+  if (!Object.keys(filter).length) throw new HttpError(400, 'เลือกตัวกรองอย่างน้อย 1 อย่างก่อนบันทึกมุมมอง');
+  listTasks(filter); // validates values
+  if (db.prepare('SELECT COUNT(*) c FROM saved_views').get().c >= 30) throw new HttpError(400, 'บันทึกมุมมองได้สูงสุด 30 รายการ');
+  const r = db.prepare('INSERT INTO saved_views (name, filter, created_at) VALUES (?, ?, ?)').run(name, JSON.stringify(filter), nowLocal());
+  return [201, viewOut(getRow('saved_views', Number(r.lastInsertRowid)))];
+});
+route('DELETE', '/api/views/:id', (req) => { getRow('saved_views', req.params.id); db.prepare('DELETE FROM saved_views WHERE id = ?').run(req.params.id); return [204, null]; });
+
+// ----- people & projects -----
+route('GET', '/api/assignees', () => db.prepare("SELECT assignee AS name, COUNT(*) AS total, SUM(status <> 'done') AS open FROM tasks WHERE assignee <> '' GROUP BY assignee ORDER BY assignee").all());
+function projectSummary(name, now) {
+  const tasks = listTasks({ project: name });
+  const open = tasks.filter((t) => t.status !== 'done');
+  const meetings = db.prepare('SELECT * FROM meetings WHERE project = ? ORDER BY meeting_date DESC, start_time DESC').all(name);
+  const today = now.slice(0, 10);
+  return {
+    name, total: tasks.length, done: tasks.length - open.length, open: open.length,
+    overdue: open.filter((t) => t.overdue).length, blocked: open.filter((t) => t.blocked).length,
+    progress: tasks.length ? Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length) : 0,
+    next_due: open.filter((t) => t.due_date).map((t) => t.due_date).sort()[0] || null,
+    meetings: meetings.length,
+    next_meeting: meetings.filter((m) => m.meeting_date >= today).sort((a, b) => (a.meeting_date + a.start_time).localeCompare(b.meeting_date + b.start_time))[0]?.meeting_date || null,
+  };
+}
+route('GET', '/api/projects', () => {
+  const now = nowLocal();
+  const names = db.prepare("SELECT project FROM tasks WHERE project <> '' UNION SELECT project FROM meetings WHERE project <> '' ORDER BY 1").all().map((r) => r.project);
+  return names.map((n) => projectSummary(n, now));
+});
+route('GET', '/api/project', (req) => {
+  const name = str(req.query.name, 80);
+  if (!name) throw new HttpError(400, 'กรุณาระบุชื่อโครงการ');
+  const now = nowLocal();
+  const s = projectSummary(name, now);
+  if (!s.total && !s.meetings) throw new HttpError(404, 'ไม่พบโครงการนี้');
+  const tasks = listTasks({ project: name });
+  const today = now.slice(0, 10);
+  const meetings = db.prepare('SELECT * FROM meetings WHERE project = ? ORDER BY meeting_date DESC, start_time DESC').all(name).map((m) => meetingOut(m, now));
+  const keyDates = [
+    ...tasks.filter((t) => t.status !== 'done' && t.due_date).map((t) => ({ kind: 'task', id: t.id, title: t.title, at: t.due_date, overdue: t.overdue })),
+    ...meetings.filter((m) => m.meeting_date >= today).map((m) => ({ kind: 'meeting', id: m.id, title: m.title, at: m.meeting_date + (m.start_time ? 'T' + m.start_time : '') })),
+  ].sort((a, b) => a.at.localeCompare(b.at)).slice(0, 12);
+  return {
+    ...s,
+    open_tasks: tasks.filter((t) => t.status !== 'done'),
+    done_tasks: tasks.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || '')).slice(0, 10),
+    key_dates: keyDates,
+    meeting_list: meetings.slice(0, 20),
+  };
+});
+
+// ----- weekly summary (copy into the team chat) -----
+route('GET', '/api/summary/weekly', (req) => {
+  const now = nowLocal();
+  const offset = req.query.week === 'last' ? -1 : 0;
+  const wk = weekRange(now, offset);
+  const nextWk = weekRange(now, offset + 1);
+  const tasks = listTasks({});
+  const done = tasks.filter((t) => t.status === 'done' && t.completed_at && t.completed_at.slice(0, 10) >= wk.from && t.completed_at.slice(0, 10) <= wk.to);
+  const overdue = tasks.filter((t) => t.overdue);
+  const blocked = tasks.filter((t) => t.status !== 'done' && t.blocked);
+  const upcoming = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date.slice(0, 10) >= nextWk.from && t.due_date.slice(0, 10) <= nextWk.to);
+  const TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  const th = (s) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return `${d} ${TH[m - 1]}${s.length > 10 ? ' ' + s.slice(11, 16) : ''}`; };
+  const who = (t) => (t.assignee ? ` (@${t.assignee})` : '');
+  const section = (title, list, fmt) => `${title} (${list.length})\n${list.length ? list.map((t) => '• ' + fmt(t)).join('\n') : '• -'}`;
+  const text = [
+    `📋 สรุปงานประจำสัปดาห์ ${th(wk.from)} – ${th(wk.to)} ${Number(wk.to.slice(0, 4)) + 543}`,
+    '',
+    section('✅ เสร็จแล้ว', done, (t) => `${t.title}${who(t)}`),
+    '',
+    section('⚠️ เลยกำหนด', overdue, (t) => `${t.title}${who(t)} — กำหนด ${th(t.due_date)}`),
+    '',
+    section('🚧 ติดขัด', blocked, (t) => `${t.title}${who(t)} — ${t.blocked_reason}`),
+    '',
+    section(`📅 ถึงกำหนดสัปดาห์หน้า (${th(nextWk.from)} – ${th(nextWk.to)})`, upcoming, (t) => `${t.title}${who(t)} — ${th(t.due_date)}`),
+  ].join('\n');
+  const brief = (t) => ({ id: t.id, title: t.title, assignee: t.assignee, due_date: t.due_date, completed_at: t.completed_at, blocked_reason: t.blocked_reason, project: t.project });
+  return { week: wk, next_week: nextWk, done: done.map(brief), overdue: overdue.map(brief), blocked: blocked.map(brief), upcoming: upcoming.map(brief), text };
 });
 
 // ----- backup / export -----
@@ -595,7 +776,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (process.env.SEED_DEMO === 'true' && db.prepare('SELECT COUNT(*) c FROM tasks').get().c === 0) {
-  require('./seed').seed({ insert, createItem, TASK_COLS, MEETING_COLS, NOTE_COLS, EVENT_COLS, taskFromBody, meetingFromBody, noteFromBody, eventFromBody, nowLocal, addDays });
+  require('./seed').seed({ addView: (name, filter) => db.prepare('INSERT INTO saved_views (name, filter, created_at) VALUES (?, ?, ?)').run(name, JSON.stringify(filter), nowLocal()), insert, createItem, TASK_COLS, MEETING_COLS, NOTE_COLS, EVENT_COLS, taskFromBody, meetingFromBody, noteFromBody, eventFromBody, nowLocal, addDays });
   console.log('[wms] demo data seeded');
 }
 

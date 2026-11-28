@@ -245,6 +245,147 @@ test('backup → modify → restore round-trip (password required)', async () =>
   await call('DELETE', `/api/notes/${n.data.id}`);
 });
 
+// ---------------- v1.3 ----------------
+test('meeting action tracking: chosen items become tasks with owner, due date and the meeting project', async () => {
+  const m = await call('POST', '/api/meetings', { title: 'TEST tracker', meeting_date: iso(0).slice(0, 10), project: 'TEST proj A', action_items: '- ทำสไลด์ @ก้อง\n- จองห้อง\n- ส่งสรุป @ฝน' });
+  const r = await call('POST', `/api/meetings/${m.data.id}/tasks`, { items: [
+    { title: 'ทำสไลด์', assignee: 'ก้อง', due_date: iso(2, '15:00'), priority: 'high' },
+    { title: 'ส่งสรุป', assignee: 'ฝน', due_date: iso(-1, '09:00') },
+  ] });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.created.length, 2, 'only the chosen items');
+  const slide = r.data.created.find((t) => t.title === 'ทำสไลด์');
+  assert.equal(slide.assignee, 'ก้อง'); assert.equal(slide.due_date, iso(2, '15:00')); assert.equal(slide.priority, 'high');
+  assert.equal(slide.project, 'TEST proj A', 'inherits meeting project');
+  // the same title again is not duplicated
+  assert.equal((await call('POST', `/api/meetings/${m.data.id}/tasks`, { items: [{ title: 'ทำสไลด์' }] })).data.created.length, 0);
+  // bad row → nothing created
+  assert.equal((await call('POST', `/api/meetings/${m.data.id}/tasks`, { items: [{ title: 'จองห้อง' }, { title: 'x', due_date: 'bad' }] })).status, 400);
+  await call('PATCH', `/api/tasks/${slide.id}`, { status: 'done' });
+  const got = (await call('GET', `/api/meetings/${m.data.id}`)).data;
+  assert.deepEqual(got.action_stats, { total: 2, done: 1, overdue: 1 });
+  assert.ok(got.linked_tasks.every((t) => 'status' in t && 'due_date' in t && 'assignee' in t));
+  for (const t of got.linked_tasks) await call('DELETE', `/api/tasks/${t.id}`);
+  await call('DELETE', `/api/meetings/${m.data.id}`);
+});
+
+test('task filters: assignee, project, blocked, due=this_week/next_week/none', async () => {
+  const a = await call('POST', '/api/tasks', { title: 'TEST fa', assignee: 'TESTER', project: 'TEST proj F', due_date: iso(0, '23:57') });
+  const b = await call('POST', '/api/tasks', { title: 'TEST fb', assignee: 'TESTER', project: 'TEST proj F', blocked: true, blocked_reason: 'รอข้อมูล' });
+  const ids = async (q) => (await call('GET', '/api/tasks?' + q)).data.map((t) => t.id);
+  assert.deepEqual((await ids('assignee=TESTER')).sort(), [a.data.id, b.data.id].sort());
+  assert.deepEqual((await ids('project=' + encodeURIComponent('TEST proj F'))).sort(), [a.data.id, b.data.id].sort());
+  assert.ok((await ids('blocked=1')).includes(b.data.id) && !(await ids('blocked=1')).includes(a.data.id));
+  assert.ok((await ids('due=this_week')).includes(a.data.id));
+  assert.ok(!(await ids('due=next_week')).includes(a.data.id));
+  assert.ok((await ids('due=none&assignee=TESTER')).includes(b.data.id));
+  assert.equal((await call('GET', '/api/tasks?due=someday')).status, 400);
+  for (const t of [a, b]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('saved views: create with live count, validate, delete', async () => {
+  const t = await call('POST', '/api/tasks', { title: 'TEST view task', status: 'review', assignee: 'VIEWER' });
+  const v = await call('POST', '/api/views', { name: 'TEST รอตรวจของ VIEWER', filter: { status: 'review', assignee: 'VIEWER', junk: 'x' } });
+  assert.equal(v.status, 201);
+  assert.deepEqual(v.data.filter, { status: 'review', assignee: 'VIEWER' }, 'unknown keys dropped');
+  assert.equal(v.data.count, 1);
+  assert.ok((await call('GET', '/api/views')).data.some((x) => x.id === v.data.id));
+  assert.equal((await call('POST', '/api/views', { name: '', filter: { status: 'review' } })).status, 400);
+  assert.equal((await call('POST', '/api/views', { name: 'empty', filter: {} })).status, 400);
+  assert.equal((await call('POST', '/api/views', { name: 'bad', filter: { due: 'whenever' } })).status, 400);
+  assert.equal((await call('DELETE', `/api/views/${v.data.id}`)).status, 204);
+  await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('snooze hides a reminder until later and keeps the due date', async () => {
+  const t = await call('POST', '/api/tasks', { title: 'TEST snooze', due_date: iso(-1) });
+  const inBell = async () => (await call('GET', '/api/notifications')).data.items.some((i) => i.kind === 'task' && i.id === t.data.id);
+  assert.ok(await inBell());
+  const s = await call('POST', '/api/notifications/snooze', { kind: 'task', id: t.data.id, preset: 'tomorrow' });
+  assert.equal(s.status, 200);
+  assert.match(s.data.snooze_until, /T09:00$/);
+  assert.ok(!(await inBell()), 'hidden while snoozed');
+  assert.ok((await call('GET', '/api/notifications')).data.snoozed >= 1);
+  const after = (await call('GET', `/api/tasks/${t.data.id}`)).data;
+  assert.equal(after.due_date, iso(-1), 'due date unchanged');
+  assert.equal(after.overdue, true, 'still counted as overdue on the dashboard');
+  await call('PUT', `/api/tasks/${t.data.id}`, { title: 'TEST snooze edited' });
+  assert.ok(!(await inBell()), 'editing the task keeps the snooze');
+  await call('POST', '/api/notifications/snooze', { kind: 'task', id: t.data.id, preset: 'clear' });
+  assert.ok(await inBell(), 'clear brings it back');
+  assert.equal((await call('POST', '/api/notifications/snooze', { kind: 'task', id: t.data.id })).status, 400);
+  assert.equal((await call('POST', '/api/notifications/snooze', { kind: 'nope', id: 1, preset: '1h' })).status, 400);
+  await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('checklist drives progress and resets on the next recurring task', async () => {
+  const c = await call('POST', '/api/tasks', { title: 'TEST steps', due_date: '2027-02-01T10:00', recurrence: 'weekly',
+    checklist: [{ text: 'a', done: true }, { text: 'b', done: true }, { text: 'c', done: false }, { text: '', done: true }, { text: 'd' }, { text: 'e' }] });
+  assert.equal(c.data.checklist_total, 5, 'empty steps dropped');
+  assert.equal(c.data.checklist_done, 2);
+  assert.equal(c.data.progress, 40);
+  const d = await call('PATCH', `/api/tasks/${c.data.id}`, { status: 'done' });
+  assert.equal(d.data.progress, 100);
+  assert.equal(d.data.next_task.checklist_total, 5);
+  assert.equal(d.data.next_task.checklist_done, 0, 'next occurrence starts unticked');
+  assert.equal((await call('POST', '/api/tasks', { title: 'x', checklist: Array.from({ length: 51 }, (_, i) => ({ text: 's' + i })) })).status, 400);
+  for (const id of [c.data.id, d.data.next_task.id]) await call('DELETE', `/api/tasks/${id}`);
+});
+
+test('blocked flag needs a reason and clears when done', async () => {
+  assert.equal((await call('POST', '/api/tasks', { title: 'TEST blocked', blocked: true })).status, 400);
+  const t = await call('POST', '/api/tasks', { title: 'TEST blocked', status: 'in_progress', blocked: true, blocked_reason: 'รอข้อมูลจากฝ่ายขาย' });
+  assert.equal(t.data.blocked, true);
+  assert.equal(t.data.status, 'in_progress', 'blocked is independent of status');
+  assert.ok((await call('GET', '/api/dashboard')).data.totals.blocked >= 1);
+  const d = await call('PATCH', `/api/tasks/${t.data.id}`, { status: 'done' });
+  assert.equal(d.data.blocked, false);
+  assert.equal(d.data.blocked_reason, '');
+  await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('project overview: open tasks, key dates, related meetings', async () => {
+  const P = 'TEST proj OV';
+  const m = await call('POST', '/api/meetings', { title: 'TEST proj meeting', meeting_date: iso(3).slice(0, 10), start_time: '10:00', project: P });
+  const t1 = await call('POST', '/api/tasks', { title: 'TEST p open', project: P, due_date: iso(-1) });
+  const t2 = await call('POST', '/api/tasks', { title: 'TEST p done', project: P, due_date: iso(1), status: 'done' });
+  const list = (await call('GET', '/api/projects')).data;
+  const s = list.find((p) => p.name === P);
+  assert.ok(s, 'listed');
+  assert.equal(s.total, 2); assert.equal(s.done, 1); assert.equal(s.overdue, 1); assert.equal(s.meetings, 1);
+  const d = (await call('GET', '/api/project?name=' + encodeURIComponent(P))).data;
+  assert.deepEqual(d.open_tasks.map((t) => t.id), [t1.data.id]);
+  assert.deepEqual(d.done_tasks.map((t) => t.id), [t2.data.id]);
+  assert.deepEqual(d.key_dates.map((k) => k.kind), ['task', 'meeting']);
+  assert.equal(d.meeting_list[0].id, m.data.id);
+  assert.equal((await call('GET', '/api/project?name=does-not-exist')).status, 404);
+  for (const t of [t1, t2]) await call('DELETE', `/api/tasks/${t.data.id}`);
+  await call('DELETE', `/api/meetings/${m.data.id}`);
+});
+
+test('weekly summary groups done / overdue / blocked / next week and builds chat text', async () => {
+  const done = await call('POST', '/api/tasks', { title: 'TEST wk done', assignee: 'ปอ', due_date: iso(0, '23:00'), status: 'done' });
+  const late = await call('POST', '/api/tasks', { title: 'TEST wk late', due_date: iso(-1) });
+  const s = (await call('GET', '/api/summary/weekly')).data;
+  assert.match(s.week.from, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(new Date(s.week.from + 'T00:00:00Z').getUTCDay(), 1, 'week starts on Monday');
+  assert.ok(s.done.some((t) => t.id === done.data.id));
+  assert.ok(s.overdue.some((t) => t.id === late.data.id));
+  assert.ok(s.text.includes('✅ เสร็จแล้ว') && s.text.includes('TEST wk done (@ปอ)') && s.text.includes('⚠️ เลยกำหนด'));
+  const last = (await call('GET', '/api/summary/weekly?week=last')).data;
+  assert.ok(last.week.to < s.week.from);
+  for (const t of [done, late]) await call('DELETE', `/api/tasks/${t.data.id}`);
+});
+
+test('backup includes saved views', async () => {
+  const v = await call('POST', '/api/views', { name: 'TEST backup view', filter: { due: 'overdue' } });
+  const b = (await call('GET', '/api/export/backup')).data;
+  assert.ok(b.tables.saved_views.some((x) => x.name === 'TEST backup view'));
+  assert.equal((await call('POST', '/api/import/backup', { current_password: PASS, backup: b })).status, 200);
+  assert.ok((await call('GET', '/api/views')).data.some((x) => x.name === 'TEST backup view'));
+  await call('DELETE', `/api/views/${v.data.id}`);
+});
+
 // ---------------- misc ----------------
 test('dashboard stats', async () => {
   const d = await call('GET', '/api/dashboard');

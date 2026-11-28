@@ -1,7 +1,7 @@
 // Backup / restore (JSON), task export (CSV) and calendar export (iCalendar .ics)
 const { db } = require('./db');
 
-const DATA_TABLES = ['meetings', 'tasks', 'notes', 'events']; // order matters for FK (tasks -> meetings)
+const DATA_TABLES = ['meetings', 'tasks', 'notes', 'events', 'saved_views']; // order matters for FK (tasks -> meetings)
 const BACKUP_VERSION = 2;
 
 const columnsOf = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -36,7 +36,7 @@ function restoreBackup(backup) {
       const cols = columnsOf(t);
       const rows = backup.tables[t] || [];
       for (const row of rows) {
-        if (!row || typeof row !== 'object' || !row.title) throw new Error(`พบรายการที่ไม่มีชื่อในตาราง ${t}`);
+        if (!row || typeof row !== 'object' || !(row.title || row.name)) throw new Error(`พบรายการที่ไม่มีชื่อในตาราง ${t}`);
         const use = cols.filter((c) => row[c] !== undefined);
         db.prepare(`INSERT INTO ${t} (${use.join(',')}) VALUES (${use.map(() => '?').join(',')})`)
           .run(...use.map((c) => (row[c] === true ? 1 : row[c] === false ? 0 : row[c])));

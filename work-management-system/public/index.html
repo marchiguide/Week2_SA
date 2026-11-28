@@ -47,10 +47,12 @@
       <a href="#dashboard" data-view="dashboard"><span class="ico">📊</span> แดชบอร์ด</a>
       <a href="#tasks" data-view="tasks"><span class="ico">🎯</span> งาน (Tasks)</a>
       <a href="#calendar" data-view="calendar"><span class="ico">📅</span> ปฏิทิน</a>
+      <a href="#projects" data-view="projects"><span class="ico">📁</span> โครงการ</a>
       <a href="#meetings" data-view="meetings"><span class="ico">👥</span> บันทึกการประชุม</a>
       <a href="#notes" data-view="notes"><span class="ico">📝</span> บันทึก / รหัสผ่าน</a>
       <a href="#settings" data-view="settings"><span class="ico">⚙️</span> ตั้งค่า &amp; สำรองข้อมูล</a>
     </nav>
+    <div class="side-views" id="sideViews"></div>
     <div class="sidebar-foot">
       <div class="slogan">พัฒนาคน<br><b>พัฒนาองค์กร</b><br><span>สู่ความสำเร็จอย่างยั่งยืน</span></div>
     </div>
@@ -103,6 +105,7 @@
         <button type="button" class="btn danger ghost hidden" id="modalDelete">ลบ</button>
         <button type="button" class="btn danger ghost hidden" id="modalDeleteSeries">ลบครั้งนี้และครั้งถัดไปทั้งหมด</button>
         <button type="button" class="btn ghost hidden" id="modalPrint">🖨️ พิมพ์ / PDF</button>
+        <span id="modalExtra" class="modal-extra"></span>
         <span class="spacer"></span>
         <button type="button" class="btn ghost" data-close>ยกเลิก</button>
         <button type="submit" class="btn primary" id="modalSave">บันทึก</button>

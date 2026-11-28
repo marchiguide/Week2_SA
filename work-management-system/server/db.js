@@ -97,6 +97,23 @@ for (const t of ['tasks', 'meetings', 'events']) {
   addColumn(t, 'recurrence_until', "TEXT DEFAULT ''");  // YYYY-MM-DD
   addColumn(t, 'series_id', 'INTEGER');                 // id of the first item in a recurring series
   addColumn(t, 'remind_minutes', 'INTEGER');            // NULL = default, -1 = no reminder
+  addColumn(t, 'snooze_until', "TEXT DEFAULT ''");      // hide from notifications until (local datetime)
 }
+// v1.3
+addColumn('tasks', 'project', "TEXT DEFAULT ''");
+addColumn('tasks', 'checklist', "TEXT DEFAULT '[]'");   // JSON [{text, done}]
+addColumn('tasks', 'blocked', 'INTEGER DEFAULT 0');
+addColumn('tasks', 'blocked_reason', "TEXT DEFAULT ''");
+addColumn('meetings', 'project', "TEXT DEFAULT ''");
+db.exec(`
+CREATE TABLE IF NOT EXISTS saved_views (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  filter TEXT NOT NULL DEFAULT '{}',    -- JSON of task filters
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
+CREATE INDEX IF NOT EXISTS idx_meetings_project ON meetings(project);
+`);
 
 module.exports = { db, DB_PATH };
